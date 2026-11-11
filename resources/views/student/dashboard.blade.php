@@ -1057,7 +1057,7 @@
         display: grid;
 
         grid-template-columns:
-            repeat(3, minmax(0, 1fr));
+            repeat(2, minmax(0, 1fr));
 
         gap: 12px;
 
@@ -2124,59 +2124,78 @@
     |--------------------------------------------------------------------------
     */
 
-    $validatedMinutes =
-        (int) $validatedAttendance
-            ->sum(
-                fn ($record) =>
-                    (int) (
-                        $record->rendered_minutes
-                        ?? 0
-                    )
-            );
+    /*
+    |--------------------------------------------------------------------------
+    | OJT Credited Hours
+    |--------------------------------------------------------------------------
+    |
+    | OJT-CREDITED-HOURS-DASHBOARD-V1
+    |
+    | Validated attendance and administrator adjustments are
+    | calculated separately.
+    |
+    | Total credited hours include both sources.
+    |
+    */
 
-
-    $validatedHours =
-        $validatedMinutes / 60;
-
-
-    $requiredHours =
-        $displayAssignment
-            ? (float) $displayAssignment->required_hours
-            : 0;
-
-
-    $requiredMinutes =
-        (int) round(
-            $requiredHours * 60
+    $validatedMinutes = (int) $validatedAttendance
+        ->sum(
+            fn ($record) => (int) (
+                $record->rendered_minutes ?? 0
+            )
         );
 
+    $validatedHours = $validatedMinutes / 60;
 
-    $remainingMinutes =
-        max(
-            0,
-            $requiredMinutes
-            - $validatedMinutes
-        );
+    $adjustmentMinutes = $displayAssignment
+        ? (int) $displayAssignment
+            ->hourAdjustments()
+            ->sum('minutes_delta')
+        : 0;
 
+    $creditedMinutes = max(
+        0,
+        $validatedMinutes + $adjustmentMinutes
+    );
 
-    $remainingHours =
-        $remainingMinutes / 60;
+    $creditedHours = $creditedMinutes / 60;
 
+    $requiredHours = $displayAssignment
+        ? (float) $displayAssignment->required_hours
+        : 0;
 
-    $progressPercentage =
-        $requiredMinutes > 0
-            ? min(
-                100,
+    $requiredMinutes = max(
+        0,
+        (int) round($requiredHours * 60)
+    );
+
+    $remainingMinutes = max(
+        0,
+        $requiredMinutes - $creditedMinutes
+    );
+
+    $remainingHours = $remainingMinutes / 60;
+
+    $progressPercentage = $requiredMinutes > 0
+        ? min(
+            100,
+            max(
+                0,
                 (int) round(
-                    (
-                        $validatedMinutes
-                        /
-                        $requiredMinutes
-                    ) * 100
+                    ($creditedMinutes / $requiredMinutes) * 100
                 )
             )
-            : 0;
+        )
+        : 0;
 
+    $adjustmentHoursLabel = $adjustmentMinutes === 0
+        ? '0h 00m'
+        : sprintf(
+            '%s%dh %02dm',
+            $adjustmentMinutes > 0 ? '+' : '-',
+            intdiv(abs($adjustmentMinutes), 60),
+            abs($adjustmentMinutes) % 60
+        );
 
     /*
     |--------------------------------------------------------------------------
@@ -2562,7 +2581,7 @@
                         @if ($displayAssignment)
 
                             Monitor your OJT placement,
-                            validated rendered hours,
+                            credited OJT hours,
                             attendance, Daily Work Logs,
                             and Supervisor review from
                             one easy-to-read dashboard.
@@ -2838,14 +2857,14 @@
 
 
             <span class="dashboard-summary-label">
-                Validated Hours
+                Total Credited Hours
             </span>
 
 
             <span class="dashboard-summary-value">
 
                 {{ number_format(
-                    $validatedHours,
+                    $creditedHours,
                     1
                 ) }}
 
@@ -3002,7 +3021,7 @@
 
 
                             <p>
-                                Track your validated rendered hours
+                                Track your total credited OJT hours
                             </p>
 
 
@@ -3031,14 +3050,14 @@
 
 
                                     <span class="hours-feature-label">
-                                        Validated Rendered Hours
+                                        Total Credited OJT Hours
                                     </span>
 
 
                                     <div class="hours-feature-value">
 
                                         {{ number_format(
-                                            $validatedHours,
+                                            $creditedHours,
                                             1
                                         ) }}
 
@@ -3081,13 +3100,10 @@
                             </div>
 
 
-                            <div class="hours-feature-description">
-
-                                Your official rendered-hour total
-                                only includes attendance records
-                                that have been validated by your
-                                assigned Supervisor.
-
+                                                        <div class="hours-feature-description">
+                                Your credited OJT hours include supervisor-validated attendance
+                                and recorded administrator adjustments. Original attendance
+                                records remain unchanged.
                             </div>
 
 
@@ -3135,6 +3151,18 @@
 
                                 </div>
 
+
+                                <div class="hours-stat-card">
+
+                                    <span class="hours-stat-label">
+                                        Administrator Adjustments
+                                    </span>
+
+                                    <span class="hours-stat-value">
+                                        {{ $adjustmentHoursLabel }}
+                                    </span>
+
+                                </div>
 
                                 <div class="hours-stat-card">
 

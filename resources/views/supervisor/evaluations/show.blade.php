@@ -65,6 +65,27 @@
         background: #f8fafc;
     }
 
+    .completion-consent {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+
+        padding: 14px;
+
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+
+        background: #f8fafc;
+
+        line-height: 1.6;
+        cursor: pointer;
+    }
+
+    .completion-consent input {
+        margin-top: 5px;
+        flex-shrink: 0;
+    }
+
     @media (max-width: 800px) {
 
         .evaluation-grid {
@@ -216,6 +237,22 @@
 
         <p>
 
+            <strong>Administrator Adjustments:</strong>
+
+            {{ $summary['adjustmentHoursLabel'] }}
+
+        </p>
+
+        <p>
+
+            <strong>Officially Credited:</strong>
+
+            {{ $summary['creditedHoursLabel'] }}
+
+        </p>
+
+        <p>
+
             <strong>Progress:</strong>
 
             {{ $summary[
@@ -295,14 +332,18 @@
 
         <strong>
 
-            {{ $assignment->finalEvaluation
-                ? 'Submitted'
+            {{ $assignment->status
+                === \App\Models\OjtAssignment::STATUS_COMPLETED
+                ? 'OJT Completed'
                 : (
-                    $summary['evaluationReady']
-                        ? 'Ready'
-                        : 'Not Ready'
-                )
-            }}
+                    $assignment->finalEvaluation
+                        ? 'Submitted'
+                        : (
+                            $summary['evaluationReady']
+                                ? 'Ready'
+                                : 'Not Ready'
+                        )
+                ) }}
 
         </strong>
 
@@ -310,6 +351,77 @@
 
 
 </div>
+
+
+@if (
+    $assignment->status
+    === \App\Models\OjtAssignment::STATUS_COMPLETED
+)
+
+    <div class="alert alert-success">
+
+        <strong>OJT Assignment Completed.</strong>
+
+        This assignment has an official completion record.
+        Its Final Evaluation is locked and cannot be edited.
+
+        @if ($assignment->completed_at)
+
+            Completion date:
+            {{ $assignment->completed_at
+                ->timezone('Asia/Manila')
+                ->format('M d, Y h:i A') }}.
+
+        @endif
+
+        @if (filled($assignment->completion_remarks))
+            <p style="margin-top: 10px;">
+                <strong>Completion remarks:</strong>
+                {{ $assignment->completion_remarks }}
+            </p>
+        @endif
+
+    </div>
+
+@endif
+
+
+@if (
+    $assignment->status === \App\Models\OjtAssignment::STATUS_ACTIVE
+    && $summary['adminAdjustmentOverrideRequired']
+)
+
+    <div class="alert alert-warning">
+
+        <strong>Special approval using Administrator-credited hours.</strong>
+
+        <p style="margin-top: 10px;">
+            The Administrator's signed hour adjustments
+            ({{ $summary['adjustmentHoursLabel'] }})
+            already cover the required OJT hours.
+            The Supervisor may complete the Final Evaluation using these
+            authorized adjustments.
+            @if ($summary['inProgressAttendanceWaived'] > 0)
+                There are {{ $summary['inProgressAttendanceWaived'] }} attendance
+                session{{ $summary['inProgressAttendanceWaived'] === 1 ? '' : 's' }}
+                still In Progress.
+            @else
+                There are no Supervisor-validated attendance hours in this
+                special approval scenario.
+            @endif
+        </p>
+
+        <p>
+            These unfinished sessions will <strong>not</strong> be automatically
+            validated, credited, deleted, or modified. The Supervisor must
+            acknowledge this exception when choosing
+            <strong>Recommended for Completion</strong>. The approval will be
+            recorded in the assignment's completion remarks.
+        </p>
+
+    </div>
+
+@endif
 
 
 @if (
@@ -572,7 +684,7 @@
 
             {{ $evaluation
                 ? 'Update Final Evaluation'
-                : 'Complete Final Evaluation'
+                : 'Submit Final Evaluation'
             }}
 
         </h2>
@@ -591,6 +703,22 @@
         </div>
 
 
+        <div class="alert alert-warning">
+
+            <strong>Important Supervisor Approval:</strong>
+
+            Choosing <strong>Recommended for Completion</strong> means
+            you approve the Final Evaluation. When you submit it,
+            the system will recheck all OJT requirements and immediately
+            mark the Student's assignment <strong>Completed</strong> if eligible.
+            The evaluation will then be locked.
+
+            Choosing <strong>Needs Improvement</strong> saves the evaluation
+            without completing the assignment.
+
+        </div>
+
+
         <form
             method="POST"
             action="{{ $evaluation
@@ -603,6 +731,13 @@
                     $assignment
                 )
             }}"
+            onsubmit="
+                return confirm(
+                    this.elements['recommendation'].value === 'recommended'
+                        ? 'Approve this Final Evaluation and formally complete the Student\'s OJT? This locks the evaluation.'
+                        : 'Save this Final Supervisor Evaluation without completing OJT?'
+                );
+            "
         >
 
             @csrf
@@ -816,14 +951,76 @@
             </div>
 
 
+            <div class="form-group">
+
+                <label class="completion-consent" for="confirm_completion">
+
+                    <input
+                        type="checkbox"
+                        id="confirm_completion"
+                        name="confirm_completion"
+                        value="1"
+                        @checked(old('confirm_completion'))
+                    >
+
+                    <span>
+                        I understand that selecting
+                        <strong>Recommended for Completion</strong> and
+                        submitting this evaluation will formally complete
+                        the Student's OJT if all requirements are satisfied.
+                        This confirmation is required only when recommending
+                        completion.
+                    </span>
+
+                </label>
+
+            </div>
+
+
+            @if ($summary['adminAdjustmentOverrideRequired'])
+
+                <div class="form-group">
+
+                    <label
+                        class="completion-consent"
+                        for="confirm_admin_adjustment_override"
+                    >
+
+                        <input
+                            type="checkbox"
+                            id="confirm_admin_adjustment_override"
+                            name="confirm_admin_adjustment_override"
+                            value="1"
+                            @checked(old('confirm_admin_adjustment_override'))
+                        >
+
+                        <span>
+                            I have reviewed the Administrator's hour adjustment
+                            and acknowledge that
+                            @if ($summary['inProgressAttendanceWaived'] > 0)
+                                <strong>{{ $summary['inProgressAttendanceWaived'] }}</strong>
+                                attendance session{{ $summary['inProgressAttendanceWaived'] === 1 ? '' : 's' }}
+                                may remain In Progress and are not credited by this approval.
+                            @else
+                                the Student's required hours are supported by
+                                Administrator adjustments rather than validated attendance.
+                            @endif
+                            I explicitly approve using the Administrator-credited
+                            hours for formal OJT completion.
+                            This confirmation is required when selecting
+                            <strong>Recommended for Completion</strong>.
+                        </span>
+
+                    </label>
+
+                </div>
+
+            @endif
+
+
             <button
                 type="submit"
                 class="btn btn-success"
-                onclick="
-                    return confirm(
-                        'Submit this Final Supervisor Evaluation?'
-                    );
-                "
             >
 
                 {{ $evaluation

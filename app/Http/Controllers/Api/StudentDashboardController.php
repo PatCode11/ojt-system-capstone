@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\OjtAssignment;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -126,6 +127,8 @@ class StudentDashboardController extends Controller
                 ->with([
                     'company',
                     'supervisor',
+                    'finalEvaluation',
+                    'completedBy',
                 ])
                 ->where(
                     'status',
@@ -234,11 +237,11 @@ class StudentDashboardController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Official Validated OJT Progress
+        | Official Credited OJT Progress
         |--------------------------------------------------------------------------
         |
-        | Only Supervisor-validated attendance contributes to the official
-        | rendered OJT progress.
+        | Official credit is validated attendance plus signed Administrator
+        | adjustments. Never modify the original attendance history.
         |
         */
 
@@ -264,11 +267,23 @@ class StudentDashboardController extends Controller
             );
 
 
+        $adjustmentMinutes =
+            (int) $assignment
+                ->hourAdjustments()
+                ->sum('minutes_delta');
+
+
+        $creditedMinutes = max(
+            0,
+            $validatedMinutes + $adjustmentMinutes
+        );
+
+
         $remainingMinutes =
             max(
                 0,
                 $requiredMinutes
-                    - $validatedMinutes
+                    - $creditedMinutes
             );
 
 
@@ -278,13 +293,38 @@ class StudentDashboardController extends Controller
                     100,
                     round(
                         (
-                            $validatedMinutes
+                            $creditedMinutes
                             / $requiredMinutes
                         ) * 100,
                         1
                     )
                 )
                 : 0;
+
+
+        $hoursRequirementMet =
+            $requiredMinutes > 0
+            && $creditedMinutes >= $requiredMinutes;
+
+
+        $officiallyCompleted =
+            $assignment->status === OjtAssignment::STATUS_COMPLETED;
+
+
+        $evaluation = $assignment->finalEvaluation;
+
+
+        $evaluationData = $evaluation
+            ? [
+                'id' => $evaluation->id,
+                'recommendation' => $evaluation->recommendation,
+                'evaluated_at' => $evaluation->evaluated_at
+                    ? CarbonImmutable::parse($evaluation->evaluated_at)
+                        ->toIso8601String()
+                    : null,
+                'final_comments' => $evaluation->final_comments,
+            ]
+            : null;
 
 
         /*
@@ -374,6 +414,21 @@ class StudentDashboardController extends Controller
                 'status' =>
                     $assignment->status,
 
+                'completed' => $officiallyCompleted,
+
+                'completed_at' => $assignment->completed_at
+                    ?->toIso8601String(),
+
+                'completed_by' => $assignment->completedBy
+                    ?->name,
+
+                'completion_remarks' =>
+                    $assignment->completion_remarks,
+
+                'hours_requirement_met' => $hoursRequirementMet,
+
+                'final_evaluation' => $evaluationData,
+
                 'required_hours' =>
                     (int) $assignment->required_hours,
 
@@ -435,11 +490,38 @@ class StudentDashboardController extends Controller
                     'validated_minutes' =>
                         $validatedMinutes,
 
+                    'validated_hours_label' =>
+                        $this->formatMinutes($validatedMinutes),
+
+                    'adjustment_minutes' =>
+                        $adjustmentMinutes,
+
+                    'adjustment_hours_label' =>
+                        $this->formatSignedMinutes($adjustmentMinutes),
+
+                    'credited_minutes' =>
+                        $creditedMinutes,
+
+                    'credited_hours_label' =>
+                        $this->formatMinutes($creditedMinutes),
+
                     'required_minutes' =>
                         $requiredMinutes,
 
                     'remaining_minutes' =>
                         $remainingMinutes,
+
+                    'remaining_hours_label' =>
+                        $this->formatMinutes($remainingMinutes),
+
+                    'required_hours_label' =>
+                        $this->formatMinutes($requiredMinutes),
+
+                    'hours_requirement_met' =>
+                        $hoursRequirementMet,
+
+                    'officially_completed' =>
+                        $officiallyCompleted,
 
                     'percentage' =>
                         $progressPercentage,
@@ -483,5 +565,28 @@ class StudentDashboardController extends Controller
                     ]
                     : null,
         ]);
+    }
+
+
+    private function formatMinutes(int $minutes): string
+    {
+        $minutes = max(0, $minutes);
+
+        return sprintf(
+            '%dh %02dm',
+            intdiv($minutes, 60),
+            $minutes % 60
+        );
+    }
+
+
+    private function formatSignedMinutes(int $minutes): string
+    {
+        if ($minutes === 0) {
+            return '0h 00m';
+        }
+
+        return ($minutes > 0 ? '+' : '-')
+            . $this->formatMinutes(abs($minutes));
     }
 }

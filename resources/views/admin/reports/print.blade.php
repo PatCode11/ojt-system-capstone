@@ -833,6 +833,11 @@
         }
 
 
+        .report-summary-value-hours {
+            font-size: 19px;
+        }
+
+
         .report-summary-label {
             color:
                 var(--print-body);
@@ -851,6 +856,11 @@
             font-size: 9px;
 
             line-height: 1.4;
+        }
+
+
+        .report-summary-note-line {
+            display: block;
         }
 
 
@@ -1170,6 +1180,18 @@
 
             font-size: 7.5px;
             font-weight: 750;
+        }
+
+
+        .hours-breakdown {
+            display: grid;
+            gap: 2px;
+
+            margin-top: 4px;
+
+            color: var(--print-muted);
+            font-size: 7px;
+            line-height: 1.3;
         }
 
 
@@ -1805,35 +1827,74 @@
             ->count();
 
 
+    // The controller supplies these totals from its filtered assignment query.
+    // Keep per-assignment fallbacks for the view if those values are unavailable.
     $validatedMinutes =
-        $reportRows
-            ->sum(
-                function ($assignment) {
-
-                    return collect(
-                        $assignment->attendanceRecords
-                        ?? []
-                    )
-                        ->filter(
-                            fn ($attendance) =>
-                                strtolower(
-                                    (string) $attendance->status
-                                ) === 'validated'
-                        )
-                        ->sum(
-                            fn ($attendance) =>
-                                (int) (
-                                    $attendance->rendered_minutes
-                                    ?? 0
-                                )
-                        );
-
-                }
+        isset($totalValidatedMinutes)
+            ? (int) $totalValidatedMinutes
+            : (int) $reportRows->sum(
+                fn ($assignment) => (int) (
+                    $assignment->validated_minutes_sum ?? 0
+                )
             );
 
 
-    $validatedHours =
-        $validatedMinutes / 60;
+    $adjustmentMinutes =
+        isset($totalAdjustmentMinutes)
+            ? (int) $totalAdjustmentMinutes
+            : (int) $reportRows->sum(
+                fn ($assignment) => (int) (
+                    $assignment->adjustment_minutes_sum ?? 0
+                )
+            );
+
+
+    // Negative adjustments cannot reduce one placement below zero hours.
+    $creditedMinutes =
+        isset($totalCreditedMinutes)
+            ? (int) $totalCreditedMinutes
+            : (int) $reportRows->sum(
+                fn ($assignment) => max(
+                    0,
+                    (int) ($assignment->validated_minutes_sum ?? 0)
+                    + (int) ($assignment->adjustment_minutes_sum ?? 0)
+                )
+            );
+
+
+    $formatMinutes =
+        static function (int $minutes): string {
+            $minutes = max(0, $minutes);
+
+            return sprintf(
+                '%dh %02dm',
+                intdiv($minutes, 60),
+                $minutes % 60
+            );
+        };
+
+
+    $formatSignedMinutes =
+        static function (int $minutes) use ($formatMinutes): string {
+            if ($minutes === 0) {
+                return $formatMinutes(0);
+            }
+
+            return ($minutes > 0 ? '+' : '-')
+                . $formatMinutes(abs($minutes));
+        };
+
+
+    $printedCreditedHours =
+        $creditedHoursLabel ?? $formatMinutes($creditedMinutes);
+
+
+    $printedValidatedHours =
+        $validatedHoursLabel ?? $formatMinutes($validatedMinutes);
+
+
+    $printedAdjustmentHours =
+        $adjustmentHoursLabel ?? $formatSignedMinutes($adjustmentMinutes);
 
 
     /*
@@ -2171,7 +2232,7 @@
                     This report provides a consolidated overview
                     of Student OJT placements, assigned companies
                     and Supervisors, required training hours,
-                    validated rendered hours, attendance records,
+                    officially credited hours, attendance records,
                     Daily Work Logs, final evaluation and formal
                     assignment status.
 
@@ -2512,12 +2573,9 @@
                     </div>
 
 
-                    <div class="report-summary-value">
+                    <div class="report-summary-value report-summary-value-hours">
 
-                        {{ number_format(
-                            $validatedHours,
-                            1
-                        ) }}
+                        {{ $printedCreditedHours }}
 
                     </div>
 
@@ -2526,12 +2584,17 @@
 
 
                 <div class="report-summary-label">
-                    Validated Hours
+                    Credited OJT Hours
                 </div>
 
 
                 <div class="report-summary-note">
-                    Rendered time from validated attendance records
+                    <span class="report-summary-note-line">
+                        Validated attendance: {{ $printedValidatedHours }}
+                    </span>
+                    <span class="report-summary-note-line">
+                        Admin adjustments: {{ $printedAdjustmentHours }}
+                    </span>
                 </div>
 
 
@@ -2620,7 +2683,7 @@
 
 
                             <th class="column-hours">
-                                Rendered Hours
+                                Credited Hours
                             </th>
 
 
@@ -2723,19 +2786,28 @@
 
 
                                 $assignmentValidatedMinutes =
-                                    (int) $validatedAttendanceRecords
-                                        ->sum(
-                                            fn ($attendance) =>
-                                                (int) (
-                                                    $attendance->rendered_minutes
-                                                    ?? 0
-                                                )
-                                        );
+                                    (int) (
+                                        $assignment->validated_minutes_sum
+                                        ?? $validatedAttendanceRecords->sum(
+                                            fn ($attendance) => (int) (
+                                                $attendance->rendered_minutes ?? 0
+                                            )
+                                        )
+                                    );
 
 
-                                $assignmentRenderedHours =
-                                    $assignmentValidatedMinutes
-                                    / 60;
+                                $assignmentAdjustmentMinutes =
+                                    (int) (
+                                        $assignment->adjustment_minutes_sum ?? 0
+                                    );
+
+
+                                $assignmentCreditedMinutes =
+                                    max(
+                                        0,
+                                        $assignmentValidatedMinutes
+                                        + $assignmentAdjustmentMinutes
+                                    );
 
 
                                 /*
@@ -2761,7 +2833,7 @@
                                             100,
                                             (int) round(
                                                 (
-                                                    $assignmentValidatedMinutes
+                                                    $assignmentCreditedMinutes
                                                     /
                                                     $requiredMinutes
                                                 )
@@ -3023,10 +3095,7 @@
 
                                         <span class="hours-rendered">
 
-                                            {{ number_format(
-                                                $assignmentRenderedHours,
-                                                1
-                                            ) }}
+                                            {{ $formatMinutes($assignmentCreditedMinutes) }}
 
                                         </span>
 
@@ -3062,9 +3131,22 @@
                                     <span class="hours-progress-label">
 
                                         {{ $progress }}%
-                                        completed
+                                        of required hours
 
                                     </span>
+
+
+                                    <div class="hours-breakdown">
+
+                                        <span>
+                                            Attendance: {{ $formatMinutes($assignmentValidatedMinutes) }}
+                                        </span>
+
+                                        <span>
+                                            Admin: {{ $formatSignedMinutes($assignmentAdjustmentMinutes) }}
+                                        </span>
+
+                                    </div>
 
 
                                 </td>
@@ -3499,11 +3581,12 @@
 
                 <p class="report-note-text">
 
-                    Validated rendered hours are calculated
-                    from attendance records whose validation
-                    status is <strong>Validated</strong>.
-                    Pending or rejected attendance is not
-                    included in the validated-hour total.
+                    Official credited OJT hours equal Supervisor-validated
+                    attendance time plus Administrator hour adjustments,
+                    with each placement's credited total never below zero.
+                    Pending or rejected attendance does not earn credited
+                    attendance hours. The displayed progress measures
+                    credited hours against the required hours.
                     Completion status shown in this report
                     reflects the stored OJT Assignment lifecycle;
                     formal completion remains governed by

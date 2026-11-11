@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AttendanceRecord;
 use App\Models\DailyWorkLog;
 use App\Models\OjtAssignment;
+use App\Models\OjtHourAdjustment;
 use App\Models\SupervisorEvaluation;
 
 class OjtAssignmentCompletionService
@@ -16,20 +17,31 @@ class OjtAssignmentCompletionService
     public function summary(
         OjtAssignment $assignment
     ): array {
+
         /*
         |--------------------------------------------------------------------------
-        | Required Time
+        | Required OJT Hours
         |--------------------------------------------------------------------------
         */
 
         $requiredMinutes =
-            (int) $assignment->required_hours
-            * 60;
+            max(
+                0,
+                (int) $assignment->required_hours * 60
+            );
+
 
         /*
         |--------------------------------------------------------------------------
-        | Validated Attendance
+        | Supervisor-Validated Attendance
         |--------------------------------------------------------------------------
+        |
+        | These hours come from actual attendance records
+        | validated by the Supervisor.
+        |
+        | Administrator adjustments do not modify
+        | these original attendance records.
+        |
         */
 
         $validatedMinutes =
@@ -51,6 +63,49 @@ class OjtAssignmentCompletionService
                     AttendanceRecord::STATUS_VALIDATED
                 )
                 ->count();
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Administrator Hour Adjustments
+        |--------------------------------------------------------------------------
+        |
+        | Positive adjustments increase credited OJT hours.
+        |
+        | Negative adjustments decrease credited OJT hours.
+        |
+        | Each adjustment is recorded separately,
+        | preserving the original attendance history.
+        |
+        */
+
+        $adjustmentMinutes =
+            (int) OjtHourAdjustment::query()
+                ->where(
+                    'ojt_assignment_id',
+                    $assignment->id
+                )
+                ->sum(
+                    'minutes_delta'
+                );
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Total Credited OJT Hours
+        |--------------------------------------------------------------------------
+        |
+        | Credited Hours =
+        | Supervisor-Validated Hours + Admin Adjustments
+        |
+        */
+
+        $creditedMinutes =
+            max(
+                0,
+                $validatedMinutes + $adjustmentMinutes
+            );
+
 
         /*
         |--------------------------------------------------------------------------
@@ -84,6 +139,39 @@ class OjtAssignmentCompletionService
                     AttendanceRecord::STATUS_REJECTED
                 )
                 ->count();
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Special Approval For Administrator-Credited Hours
+        |--------------------------------------------------------------------------
+        |
+        | An Administrator's signed adjustments may themselves cover every
+        | required minute. In that narrow case, unfinished attendance sessions
+        | do not stop the Supervisor's final evaluation. They remain in the
+        | database and are not silently validated or credited.
+        |
+        | Pending submitted attendance, pending work logs, and missing validated
+        | work logs still block completion normally.
+        |
+        */
+
+        $adminAdjustmentsCoverRequiredHours =
+            $requiredMinutes > 0
+            && $adjustmentMinutes >= $requiredMinutes;
+
+        $inProgressAttendanceWaived =
+            $adminAdjustmentsCoverRequiredHours
+                ? $inProgressAttendanceCount
+                : 0;
+
+        $adminAdjustmentOverrideRequired =
+            $adminAdjustmentsCoverRequiredHours
+            && (
+                $inProgressAttendanceCount > 0
+                || $validatedAttendanceCount === 0
+            );
+
 
         /*
         |--------------------------------------------------------------------------
@@ -136,17 +224,23 @@ class OjtAssignmentCompletionService
                 )
                 ->count();
 
+
         /*
         |--------------------------------------------------------------------------
-        | Remaining Time
+        | Remaining OJT Hours
         |--------------------------------------------------------------------------
+        |
+        | Uses the total credited hours,
+        | including approved admin adjustments.
+        |
         */
 
-        $remainingMinutes = max(
-            0,
-            $requiredMinutes
-            - $validatedMinutes
-        );
+        $remainingMinutes =
+            max(
+                0,
+                $requiredMinutes - $creditedMinutes
+            );
+
 
         /*
         |--------------------------------------------------------------------------
@@ -160,24 +254,26 @@ class OjtAssignmentCompletionService
                     100,
                     round(
                         (
-                            $validatedMinutes
+                            $creditedMinutes
                             / $requiredMinutes
                         ) * 100
                     )
                 )
                 : 0;
 
+
         /*
         |--------------------------------------------------------------------------
         | Operational Requirements
         |--------------------------------------------------------------------------
         |
-        | These must be resolved BEFORE the Supervisor can submit
-        | the Final Evaluation.
+        | These requirements must be satisfied before
+        | the Supervisor can submit the Final Evaluation.
         |
         */
 
         $evaluationBlockers = [];
+
 
         if (
             $assignment->status
@@ -187,6 +283,7 @@ class OjtAssignmentCompletionService
                 'This OJT Assignment has already been completed.';
         }
 
+
         if (
             $assignment->status
             === OjtAssignment::STATUS_CANCELLED
@@ -194,6 +291,7 @@ class OjtAssignmentCompletionService
             $evaluationBlockers[] =
                 'A cancelled OJT Assignment cannot be evaluated for completion.';
         }
+
 
         if (
             $assignment->status
@@ -203,21 +301,40 @@ class OjtAssignmentCompletionService
                 'The OJT Assignment must be Active before final evaluation.';
         }
 
+
+        /*
+        |--------------------------------------------------------------------------
+        | Check Credited OJT Hours
+        |--------------------------------------------------------------------------
+        |
+        | This now checks validated hours plus
+        | administrator-approved adjustments.
+        |
+        */
+
         if (
-            $validatedMinutes
-            < $requiredMinutes
+            $creditedMinutes < $requiredMinutes
         ) {
             $evaluationBlockers[] =
-                'The Student has not yet reached the required validated OJT hours.';
+                'The Student has not yet reached the required credited OJT hours.';
         }
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Unresolved Attendance Records
+        |--------------------------------------------------------------------------
+        */
 
         if (
             $inProgressAttendanceCount > 0
+            && ! $adminAdjustmentsCoverRequiredHours
         ) {
             $evaluationBlockers[] =
                 $inProgressAttendanceCount
                 . ' attendance record(s) are still in progress.';
         }
+
 
         if (
             $pendingAttendanceCount > 0
@@ -227,6 +344,13 @@ class OjtAssignmentCompletionService
                 . ' attendance record(s) are still waiting for Supervisor validation.';
         }
 
+
+        /*
+        |--------------------------------------------------------------------------
+        | Unresolved Daily Work Logs
+        |--------------------------------------------------------------------------
+        */
+
         if (
             $pendingWorkLogs > 0
         ) {
@@ -235,18 +359,19 @@ class OjtAssignmentCompletionService
                 . ' Daily Work Log(s) are still waiting for Supervisor validation.';
         }
 
+
         if (
-            $validatedAttendanceWithoutValidatedWorkLog
-            > 0
+            $validatedAttendanceWithoutValidatedWorkLog > 0
         ) {
             $evaluationBlockers[] =
                 $validatedAttendanceWithoutValidatedWorkLog
                 . ' validated attendance record(s) do not yet have a validated Daily Work Log.';
         }
 
+
         /*
         |--------------------------------------------------------------------------
-        | Evaluation Ready
+        | Evaluation Readiness
         |--------------------------------------------------------------------------
         */
 
@@ -257,9 +382,10 @@ class OjtAssignmentCompletionService
                 $evaluationBlockers
             ) === 0;
 
+
         /*
         |--------------------------------------------------------------------------
-        | Final Evaluation
+        | Final Supervisor Evaluation
         |--------------------------------------------------------------------------
         */
 
@@ -268,6 +394,7 @@ class OjtAssignmentCompletionService
                 ->finalEvaluation()
                 ->with('evaluator')
                 ->first();
+
 
         /*
         |--------------------------------------------------------------------------
@@ -278,71 +405,168 @@ class OjtAssignmentCompletionService
         $blockers =
             $evaluationBlockers;
 
+
         /*
         |--------------------------------------------------------------------------
-        | Only Apply New Evaluation Requirement To Active Assignments
+        | Supervisor Evaluation Requirement
         |--------------------------------------------------------------------------
         |
-        | Existing assignments already completed in earlier phases
-        | remain valid and are not retroactively broken.
+        | The system continues to require a Final
+        | Supervisor Evaluation before normal completion.
+        |
+        | Previously completed assignments remain valid.
         |
         */
 
         if (
             $assignment->status
-            === OjtAssignment::STATUS_ACTIVE
-            && count($evaluationBlockers) === 0
+                === OjtAssignment::STATUS_ACTIVE
+            && count(
+                $evaluationBlockers
+            ) === 0
         ) {
-            if (! $evaluation) {
+
+            if (
+                ! $evaluation
+            ) {
+
                 $blockers[] =
                     'The Final Supervisor Evaluation has not yet been submitted.';
+
             } elseif (
                 $evaluation->recommendation
                 !== SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
             ) {
+
                 $blockers[] =
                     'The Supervisor has not recommended this Student for formal OJT completion.';
+
             }
+
         }
+
 
         /*
         |--------------------------------------------------------------------------
-        | Ready For Admin Completion
+        | Ready for Supervisor-Approved Completion
         |--------------------------------------------------------------------------
         */
 
         $eligible =
             $assignment->status
                 === OjtAssignment::STATUS_ACTIVE
-            && count($blockers) === 0;
+            && count(
+                $blockers
+            ) === 0;
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | Return Completion Summary
+        |--------------------------------------------------------------------------
+        */
 
         return [
+
+            /*
+            |--------------------------------------------------------------------------
+            | Required Hours
+            |--------------------------------------------------------------------------
+            */
+
             'requiredMinutes' =>
                 $requiredMinutes,
-
-            'validatedMinutes' =>
-                $validatedMinutes,
-
-            'remainingMinutes' =>
-                $remainingMinutes,
 
             'requiredHoursLabel' =>
                 $this->formatMinutes(
                     $requiredMinutes
                 ),
 
+
+            /*
+            |--------------------------------------------------------------------------
+            | Supervisor-Validated Hours
+            |--------------------------------------------------------------------------
+            */
+
+            'validatedMinutes' =>
+                $validatedMinutes,
+
             'validatedHoursLabel' =>
                 $this->formatMinutes(
                     $validatedMinutes
                 ),
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | Administrator Adjustments
+            |--------------------------------------------------------------------------
+            */
+
+            'adjustmentMinutes' =>
+                $adjustmentMinutes,
+
+            'adjustmentHoursLabel' =>
+                $this->formatSignedMinutes(
+                    $adjustmentMinutes
+                ),
+
+            'adminAdjustmentsCoverRequiredHours' =>
+                $adminAdjustmentsCoverRequiredHours,
+
+            'adminAdjustmentOverrideRequired' =>
+                $adminAdjustmentOverrideRequired,
+
+            'inProgressAttendanceWaived' =>
+                $inProgressAttendanceWaived,
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | Total Credited Hours
+            |--------------------------------------------------------------------------
+            */
+
+            'creditedMinutes' =>
+                $creditedMinutes,
+
+            'creditedHoursLabel' =>
+                $this->formatMinutes(
+                    $creditedMinutes
+                ),
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | Remaining Hours
+            |--------------------------------------------------------------------------
+            */
+
+            'remainingMinutes' =>
+                $remainingMinutes,
 
             'remainingHoursLabel' =>
                 $this->formatMinutes(
                     $remainingMinutes
                 ),
 
+
+            /*
+            |--------------------------------------------------------------------------
+            | Completion Percentage
+            |--------------------------------------------------------------------------
+            */
+
             'completionPercentage' =>
                 $completionPercentage,
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | Attendance Statistics
+            |--------------------------------------------------------------------------
+            */
 
             'validatedAttendanceCount' =>
                 $validatedAttendanceCount,
@@ -356,6 +580,13 @@ class OjtAssignmentCompletionService
             'rejectedAttendanceCount' =>
                 $rejectedAttendanceCount,
 
+
+            /*
+            |--------------------------------------------------------------------------
+            | Work Log Statistics
+            |--------------------------------------------------------------------------
+            */
+
             'validatedWorkLogs' =>
                 $validatedWorkLogs,
 
@@ -368,9 +599,10 @@ class OjtAssignmentCompletionService
             'missingValidatedWorkLogs' =>
                 $validatedAttendanceWithoutValidatedWorkLog,
 
+
             /*
             |--------------------------------------------------------------------------
-            | Evaluation
+            | Final Evaluation
             |--------------------------------------------------------------------------
             */
 
@@ -386,9 +618,10 @@ class OjtAssignmentCompletionService
             'evaluation' =>
                 $evaluation,
 
+
             /*
             |--------------------------------------------------------------------------
-            | Completion
+            | Formal Completion
             |--------------------------------------------------------------------------
             */
 
@@ -397,15 +630,25 @@ class OjtAssignmentCompletionService
 
             'blockers' =>
                 $blockers,
+
         ];
     }
 
+
     /**
-     * Convert minutes to readable hours.
+     * Convert non-negative minutes
+     * into readable hours and minutes.
      */
     private function formatMinutes(
         int $minutes
     ): string {
+
+        $minutes =
+            max(
+                0,
+                $minutes
+            );
+
         $hours =
             intdiv(
                 $minutes,
@@ -420,5 +663,31 @@ class OjtAssignmentCompletionService
             $hours,
             $remainingMinutes
         );
+    }
+
+
+    /**
+     * Format a positive or negative
+     * administrator adjustment.
+     */
+    private function formatSignedMinutes(
+        int $minutes
+    ): string {
+
+        if (
+            $minutes === 0
+        ) {
+            return '0h 00m';
+        }
+
+        $prefix =
+            $minutes > 0
+                ? '+'
+                : '-';
+
+        return $prefix
+            . $this->formatMinutes(
+                abs($minutes)
+            );
     }
 }

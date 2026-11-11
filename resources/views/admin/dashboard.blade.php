@@ -732,6 +732,26 @@
 
 
     /* ================================================================
+       OFFICIAL OJT HOURS
+       ================================================================ */
+
+    .dashboard-hours-grid {
+        display: grid;
+
+        grid-template-columns:
+            repeat(3, minmax(0, 1fr));
+
+        gap: 18px;
+    }
+
+
+    .dashboard-hours-value {
+        font-size: 30px;
+        overflow-wrap: anywhere;
+    }
+
+
+    /* ================================================================
        MONITORING METRICS
        ================================================================ */
 
@@ -1819,6 +1839,12 @@
         }
 
 
+        .dashboard-hours-grid {
+            grid-template-columns:
+                repeat(2, minmax(0, 1fr));
+        }
+
+
         .dashboard-monitor-grid {
             grid-template-columns:
                 repeat(2, minmax(0, 1fr));
@@ -1908,6 +1934,7 @@
 
 
         .dashboard-primary-grid,
+        .dashboard-hours-grid,
         .dashboard-monitor-grid,
         .dashboard-management-grid {
             grid-template-columns:
@@ -2440,6 +2467,158 @@
 
 
     {{-- ==================================================================
+         OFFICIAL OJT HOUR OVERVIEW
+         ================================================================== --}}
+
+    <section class="dashboard-section">
+
+
+        <div class="dashboard-section-header">
+
+
+            <div>
+
+
+                <h2 class="dashboard-section-title">
+                    Official OJT Hours
+                </h2>
+
+
+                <p class="dashboard-section-description">
+
+                    Totals across all placements. Credited hours include
+                    validated attendance and Administrator adjustments;
+                    each placement's credited hours cannot fall below zero.
+
+                </p>
+
+
+            </div>
+
+
+            <a
+                href="{{ route('admin.reports.index') }}"
+                class="dashboard-section-link"
+            >
+                View Detailed Reports →
+            </a>
+
+
+        </div>
+
+
+        <div class="dashboard-hours-grid">
+
+
+            <article class="dashboard-primary-card">
+
+
+                <div class="dashboard-primary-top">
+
+                    <div class="dashboard-metric-icon metric-blue">
+                        VA
+                    </div>
+
+                    <span class="dashboard-metric-tag">
+                        Approved
+                    </span>
+
+                </div>
+
+
+                <span class="dashboard-primary-label">
+                    Validated Attendance Hours
+                </span>
+
+
+                <span class="dashboard-primary-value dashboard-hours-value">
+                    {{ $validatedHoursLabel }}
+                </span>
+
+
+                <span class="dashboard-primary-note">
+                    Time approved through Supervisor-validated attendance.
+                </span>
+
+
+            </article>
+
+
+            <article class="dashboard-primary-card">
+
+
+                <div class="dashboard-primary-top">
+
+                    <div class="dashboard-metric-icon metric-orange">
+                        AD
+                    </div>
+
+                    <span class="dashboard-metric-tag">
+                        Adjustments
+                    </span>
+
+                </div>
+
+
+                <span class="dashboard-primary-label">
+                    Administrator Hour Adjustments
+                </span>
+
+
+                <span class="dashboard-primary-value dashboard-hours-value">
+                    {{ $adjustmentHoursLabel }}
+                </span>
+
+
+                <span class="dashboard-primary-note">
+                    Signed total of hours added or deducted by Administrators.
+                </span>
+
+
+            </article>
+
+
+            <article class="dashboard-primary-card">
+
+
+                <div class="dashboard-primary-top">
+
+                    <div class="dashboard-metric-icon metric-green">
+                        CR
+                    </div>
+
+                    <span class="dashboard-metric-tag">
+                        Official
+                    </span>
+
+                </div>
+
+
+                <span class="dashboard-primary-label">
+                    Credited OJT Hours
+                </span>
+
+
+                <span class="dashboard-primary-value dashboard-hours-value">
+                    {{ $creditedHoursLabel }}
+                </span>
+
+
+                <span class="dashboard-primary-note">
+                    Official training hours credited toward OJT requirements.
+                </span>
+
+
+            </article>
+
+
+        </div>
+
+
+    </section>
+
+
+    {{-- ==================================================================
          OPERATIONS SUMMARY
          ================================================================== --}}
 
@@ -2931,7 +3110,7 @@
                 <p>
 
                     Review OJT monitoring information,
-                    validated hours and evaluations,
+                    credited OJT hours and evaluations,
                     then prepare printable and CSV reports.
 
                 </p>

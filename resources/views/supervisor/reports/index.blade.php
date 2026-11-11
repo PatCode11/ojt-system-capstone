@@ -1297,7 +1297,22 @@
         font-size: 25px;
         font-weight: 900;
 
-        white-space: nowrap;
+        text-align: right;
+    }
+
+    .student-hours-breakdown {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+        margin: 0 0 16px;
+        color: var(--report-body);
+        font-size: 13px;
+        font-weight: 650;
+    }
+
+    .student-hours-breakdown strong {
+        color: var(--report-text);
+        font-weight: 850;
     }
 
 
@@ -2136,255 +2151,39 @@
 
     /*
     |--------------------------------------------------------------------------
-    | Authenticated Supervisor
+    | Controller-Provided Supervisor Reports
     |--------------------------------------------------------------------------
+    |
+    | The controller already scopes these assignments to the logged-in
+    | Supervisor and loads the aggregate counts and credited-hour totals.
+    | Reuse them here; do not reload every attendance record and work log.
+    |
     */
 
-    $supervisor =
-        auth()->user();
+    $supervisedAssignments = $assignments;
 
+    $studentCount = (int) $assignedStudents;
 
-    /*
-    |--------------------------------------------------------------------------
-    | Supervised Assignments
-    |--------------------------------------------------------------------------
-    */
+    $activeAssignmentsCount = $supervisedAssignments
+        ->filter(fn ($assignment) => $assignment->status === 'active')
+        ->count();
 
-    $supervisedAssignments =
-        $supervisor
-            ? $supervisor
-                ->supervisedAssignments()
-                ->with([
-                    'studentProfile.user',
-                    'company',
-                    'attendanceRecords',
-                    'dailyWorkLogs',
-                    'finalEvaluation',
-                    'completedBy',
-                ])
-                ->latest('start_date')
-                ->get()
-            : collect();
+    $completedAssignmentsCount = (int) $completedAssignments;
 
+    $evaluatedAssignmentsCount = $supervisedAssignments
+        ->filter(fn ($assignment) => $assignment->finalEvaluation !== null)
+        ->count();
 
-    /*
-    |--------------------------------------------------------------------------
-    | Assignment Groups
-    |--------------------------------------------------------------------------
-    */
-
-    $activeAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    strtolower(
-                        (string) $assignment->status
-                    ) === 'active'
-            )
-            ->values();
-
-
-    $pendingAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    strtolower(
-                        (string) $assignment->status
-                    ) === 'pending'
-            )
-            ->values();
-
-
-    $completedAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    strtolower(
-                        (string) $assignment->status
-                    ) === 'completed'
-            )
-            ->values();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Students
-    |--------------------------------------------------------------------------
-    */
-
-    $studentCount =
-        $supervisedAssignments
-            ->pluck(
-                'student_profile_id'
-            )
-            ->filter()
-            ->unique()
-            ->count();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | All Attendance
-    |--------------------------------------------------------------------------
-    */
-
-    $allAttendance =
-        $supervisedAssignments
-            ->flatMap(
-                fn ($assignment) =>
-                    collect(
-                        $assignment->attendanceRecords
-                        ?? []
-                    )
-            )
-            ->values();
-
-
-    $validatedAttendance =
-        $allAttendance
-            ->filter(
-                fn ($record) =>
-                    strtolower(
-                        (string) $record->status
-                    ) === 'validated'
-            )
-            ->values();
-
-
-    $pendingAttendance =
-        $allAttendance
-            ->filter(
-                fn ($record) =>
-                    strtolower(
-                        (string) $record->status
-                    ) === 'pending'
-            )
-            ->values();
-
-
-    $rejectedAttendance =
-        $allAttendance
-            ->filter(
-                fn ($record) =>
-                    strtolower(
-                        (string) $record->status
-                    ) === 'rejected'
-            )
-            ->values();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Total Validated Hours
-    |--------------------------------------------------------------------------
-    */
-
-    $totalValidatedMinutes =
-        (int) $validatedAttendance
-            ->sum(
-                fn ($record) =>
-                    (int) (
-                        $record->rendered_minutes
-                        ?? 0
-                    )
-            );
-
-
-    $totalValidatedHours =
-        $totalValidatedMinutes / 60;
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | All Work Logs
-    |--------------------------------------------------------------------------
-    */
-
-    $allWorkLogs =
-        $supervisedAssignments
-            ->flatMap(
-                fn ($assignment) =>
-                    collect(
-                        $assignment->dailyWorkLogs
-                        ?? []
-                    )
-            )
-            ->values();
-
-
-    $validatedWorkLogs =
-        $allWorkLogs
-            ->filter(
-                fn ($log) =>
-                    strtolower(
-                        (string) $log->status
-                    ) === 'validated'
-            )
-            ->values();
-
-
-    $pendingWorkLogs =
-        $allWorkLogs
-            ->filter(
-                fn ($log) =>
-                    strtolower(
-                        (string) $log->status
-                    ) === 'pending'
-            )
-            ->values();
-
-
-    $rejectedWorkLogs =
-        $allWorkLogs
-            ->filter(
-                fn ($log) =>
-                    strtolower(
-                        (string) $log->status
-                    ) === 'rejected'
-            )
-            ->values();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Evaluations
-    |--------------------------------------------------------------------------
-    */
-
-    $evaluatedAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    $assignment->finalEvaluation
-                    !== null
-            )
-            ->values();
-
-
-    $recommendedAssignments =
-        $evaluatedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    strtolower(
-                        (string)
-                        $assignment
-                            ->finalEvaluation
-                            ?->recommendation
-                    ) === 'recommended'
-            )
-            ->values();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Pending Review Total
-    |--------------------------------------------------------------------------
-    */
+    $recommendedAssignmentsCount = $supervisedAssignments
+        ->filter(
+            fn ($assignment) =>
+                strtolower((string) $assignment->finalEvaluation?->recommendation)
+                === 'recommended'
+        )
+        ->count();
 
     $pendingReviewCount =
-        $pendingAttendance->count()
-        +
-        $pendingWorkLogs->count();
+        (int) $pendingRecords + (int) $pendingWorkLogs;
 
 
     /*
@@ -2863,7 +2662,7 @@
 
                     Review the complete progress of Students
                     assigned to you, including validated
-                    rendered hours, attendance records,
+                    officially credited hours, attendance records,
                     Daily Work Logs, final evaluations,
                     training progress, and completion status.
 
@@ -2902,7 +2701,7 @@
 
                     <span>
 
-                        {{ $activeAssignments->count() }}
+                        {{ $activeAssignmentsCount }}
                         active
 
                     </span>
@@ -2910,7 +2709,7 @@
 
                     <span>
 
-                        {{ $completedAssignments->count() }}
+                        {{ $completedAssignmentsCount }}
                         completed
 
                     </span>
@@ -2950,10 +2749,9 @@
 
             <span>
 
-                Official rendered-hour progress is based on
-                validated attendance. Pending attendance and
-                Daily Work Logs remain separate until they
-                complete the Supervisor review process.
+                Official credited hours combine Supervisor-validated attendance
+                with signed Administrator hour adjustments. Pending attendance
+                and Daily Work Logs remain separate until reviewed.
 
             </span>
 
@@ -3011,28 +2809,21 @@
 
 
             <span class="report-summary-label">
-                Validated OJT Hours
+                Official Credited OJT Hours
             </span>
 
 
             <span class="report-summary-value">
 
-                {{ number_format(
-                    $totalValidatedHours,
-                    1
-                ) }}
-
-                <span class="report-summary-unit">
-                    hrs
-                </span>
+                {{ $totalCreditedHoursLabel }}
 
             </span>
 
 
             <span class="report-summary-note">
 
-                Combined official rendered
-                hours under your supervision.
+                Validated: {{ $totalValidatedHoursLabel }}
+                · Admin adjustments: {{ $totalAdjustmentHoursLabel }}.
 
             </span>
 
@@ -3086,7 +2877,7 @@
 
             <span class="report-summary-value">
 
-                {{ $evaluatedAssignments->count() }}
+                {{ $evaluatedAssignmentsCount }}
 
             </span>
 
@@ -3130,7 +2921,7 @@
 
                 <span class="report-secondary-value">
 
-                    {{ $validatedAttendance->count() }}
+                    {{ $validatedRecords }}
 
                 </span>
 
@@ -3159,7 +2950,7 @@
 
                 <span class="report-secondary-value">
 
-                    {{ $validatedWorkLogs->count() }}
+                    {{ $validatedWorkLogs }}
 
                 </span>
 
@@ -3188,7 +2979,7 @@
 
                 <span class="report-secondary-value">
 
-                    {{ $recommendedAssignments->count() }}
+                    {{ $recommendedAssignmentsCount }}
 
                 </span>
 
@@ -3335,7 +3126,7 @@
 
 
                     <p>
-                        Attendance, Work Logs, rendered hours, evaluations, and completion
+                        Attendance, Work Logs, credited hours, evaluations, and completion
                     </p>
 
 
@@ -3419,158 +3210,57 @@
                                 );
 
 
-                            $requiredMinutes =
-                                (int) round(
-                                    $requiredHours * 60
-                                );
+                            /*
+                            |--------------------------------------------------------------------------
+                            | Controller-Provided Attendance And Work-Log Totals
+                            |--------------------------------------------------------------------------
+                            */
+
+                            $attendanceRecordCount =
+                                (int) ($assignment->attendance_records_count ?? 0);
+
+                            $validatedAttendanceCount =
+                                (int) ($assignment->validated_records_count ?? 0);
+
+                            $pendingAttendanceCount =
+                                (int) ($assignment->pending_records_count ?? 0);
+
+                            $rejectedAttendanceCount =
+                                (int) ($assignment->rejected_records_count ?? 0);
+
+                            $workLogCount =
+                                (int) ($assignment->work_logs_count ?? 0);
+
+                            $validatedWorkLogCount =
+                                (int) ($assignment->validated_work_logs_count ?? 0);
+
+                            $pendingWorkLogCount =
+                                (int) ($assignment->pending_work_logs_count ?? 0);
+
+                            $rejectedWorkLogCount =
+                                (int) ($assignment->rejected_work_logs_count ?? 0);
 
 
                             /*
                             |--------------------------------------------------------------------------
-                            | Attendance
+                            | Official Credited OJT Hours
                             |--------------------------------------------------------------------------
                             */
 
-                            $attendanceRecords =
-                                collect(
-                                    $assignment
-                                        ->attendanceRecords
-                                    ?? []
-                                );
+                            $assignmentValidatedHoursLabel =
+                                (string) $assignment->validated_hours_label;
 
+                            $assignmentAdjustmentHoursLabel =
+                                (string) $assignment->adjustment_hours_label;
 
-                            $assignmentValidatedAttendance =
-                                $attendanceRecords
-                                    ->filter(
-                                        fn ($record) =>
-                                            strtolower(
-                                                (string)
-                                                $record->status
-                                            ) === 'validated'
-                                    );
+                            $assignmentCreditedHoursLabel =
+                                (string) $assignment->credited_hours_label;
 
-
-                            $assignmentPendingAttendance =
-                                $attendanceRecords
-                                    ->filter(
-                                        fn ($record) =>
-                                            strtolower(
-                                                (string)
-                                                $record->status
-                                            ) === 'pending'
-                                    );
-
-
-                            $assignmentRejectedAttendance =
-                                $attendanceRecords
-                                    ->filter(
-                                        fn ($record) =>
-                                            strtolower(
-                                                (string)
-                                                $record->status
-                                            ) === 'rejected'
-                                    );
-
-
-                            /*
-                            |--------------------------------------------------------------------------
-                            | Hours
-                            |--------------------------------------------------------------------------
-                            */
-
-                            $assignmentValidatedMinutes =
-                                (int)
-                                $assignmentValidatedAttendance
-                                    ->sum(
-                                        fn ($record) =>
-                                            (int) (
-                                                $record
-                                                    ->rendered_minutes
-                                                ?? 0
-                                            )
-                                    );
-
-
-                            $assignmentValidatedHours =
-                                $assignmentValidatedMinutes
-                                / 60;
-
-
-                            $remainingMinutes =
-                                max(
-                                    0,
-                                    $requiredMinutes
-                                    -
-                                    $assignmentValidatedMinutes
-                                );
-
-
-                            $remainingHours =
-                                $remainingMinutes
-                                / 60;
-
+                            $assignmentRemainingHoursLabel =
+                                (string) $assignment->remaining_hours_label;
 
                             $progress =
-                                $requiredMinutes > 0
-                                    ? min(
-                                        100,
-                                        (int) round(
-                                            (
-                                                $assignmentValidatedMinutes
-                                                /
-                                                $requiredMinutes
-                                            )
-                                            * 100
-                                        )
-                                    )
-                                    : 0;
-
-
-                            /*
-                            |--------------------------------------------------------------------------
-                            | Work Logs
-                            |--------------------------------------------------------------------------
-                            */
-
-                            $workLogs =
-                                collect(
-                                    $assignment
-                                        ->dailyWorkLogs
-                                    ?? []
-                                );
-
-
-                            $assignmentValidatedWorkLogs =
-                                $workLogs
-                                    ->filter(
-                                        fn ($log) =>
-                                            strtolower(
-                                                (string)
-                                                $log->status
-                                            ) === 'validated'
-                                    );
-
-
-                            $assignmentPendingWorkLogs =
-                                $workLogs
-                                    ->filter(
-                                        fn ($log) =>
-                                            strtolower(
-                                                (string)
-                                                $log->status
-                                            ) === 'pending'
-                                    );
-
-
-                            $assignmentRejectedWorkLogs =
-                                $workLogs
-                                    ->filter(
-                                        fn ($log) =>
-                                            strtolower(
-                                                (string)
-                                                $log->status
-                                            ) === 'rejected'
-                                    );
+                                (int) $assignment->completion_percentage;
 
 
                             /*
@@ -3897,15 +3587,14 @@
 
 
                                             <span class="student-hours-title">
-                                                Validated OJT Hour Progress
+                                                Official Credited OJT Progress
                                             </span>
 
 
                                             <span class="student-hours-description">
 
-                                                Official rendered time based
-                                                only on Supervisor-validated
-                                                attendance records.
+                                                Supervisor-validated attendance plus
+                                                signed Administrator adjustments.
 
                                             </span>
 
@@ -3915,23 +3604,31 @@
 
                                         <span class="student-hours-value">
 
-                                            {{ number_format(
-                                                $assignmentValidatedHours,
-                                                1
-                                            ) }}
+                                            {{ $assignmentCreditedHoursLabel }}
 
                                             /
 
-                                            {{ number_format(
-                                                $requiredHours,
-                                                1
-                                            ) }}
-
-                                            hrs
+                                            {{ $assignment->required_hours_label }}
 
                                         </span>
 
 
+                                    </div>
+
+
+                                    <div class="student-hours-breakdown">
+                                        <span>
+                                            Validated:
+                                            <strong>{{ $assignmentValidatedHoursLabel }}</strong>
+                                        </span>
+                                        <span>
+                                            Admin adjustments:
+                                            <strong>{{ $assignmentAdjustmentHoursLabel }}</strong>
+                                        </span>
+                                        <span>
+                                            Credited total:
+                                            <strong>{{ $assignmentCreditedHoursLabel }}</strong>
+                                        </span>
                                     </div>
 
 
@@ -3981,10 +3678,7 @@
 
                                             <span class="student-progress-stat-value">
 
-                                                {{ number_format(
-                                                    $assignmentValidatedHours,
-                                                    1
-                                                ) }}
+                                                {{ $assignmentValidatedHoursLabel }}
 
                                             </span>
 
@@ -4002,10 +3696,7 @@
 
                                             <span class="student-progress-stat-value">
 
-                                                {{ number_format(
-                                                    $remainingHours,
-                                                    1
-                                                ) }}
+                                                {{ $assignmentRemainingHoursLabel }}
 
                                             </span>
 
@@ -4023,10 +3714,7 @@
 
                                             <span class="student-progress-stat-value">
 
-                                                {{ $assignmentPendingAttendance->count()
-                                                    +
-                                                    $assignmentPendingWorkLogs->count()
-                                                }}
+                                                {{ $pendingAttendanceCount + $pendingWorkLogCount }}
 
                                             </span>
 
@@ -4088,7 +3776,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $attendanceRecords->count() }}
+                                                    {{ $attendanceRecordCount }}
 
                                                 </span>
 
@@ -4106,7 +3794,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $assignmentValidatedAttendance->count() }}
+                                                    {{ $validatedAttendanceCount }}
 
                                                 </span>
 
@@ -4124,7 +3812,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $assignmentPendingAttendance->count() }}
+                                                    {{ $pendingAttendanceCount }}
 
                                                 </span>
 
@@ -4142,7 +3830,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $assignmentRejectedAttendance->count() }}
+                                                    {{ $rejectedAttendanceCount }}
 
                                                 </span>
 
@@ -4197,7 +3885,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $workLogs->count() }}
+                                                    {{ $workLogCount }}
 
                                                 </span>
 
@@ -4215,7 +3903,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $assignmentValidatedWorkLogs->count() }}
+                                                    {{ $validatedWorkLogCount }}
 
                                                 </span>
 
@@ -4233,7 +3921,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $assignmentPendingWorkLogs->count() }}
+                                                    {{ $pendingWorkLogCount }}
 
                                                 </span>
 
@@ -4251,7 +3939,7 @@
 
                                                 <span class="report-breakdown-value">
 
-                                                    {{ $assignmentRejectedWorkLogs->count() }}
+                                                    {{ $rejectedWorkLogCount }}
 
                                                 </span>
 
@@ -4598,6 +4286,15 @@
 
                                             @endif
 
+                                            @if (filled($assignment->completion_remarks))
+
+                                                <div class="student-completion-remarks">
+                                                    <strong>Completion remarks:</strong>
+                                                    {{ $assignment->completion_remarks }}
+                                                </div>
+
+                                            @endif
+
                                         </div>
 
 
@@ -4622,11 +4319,25 @@
 
                                         <div class="student-completion-description">
 
-                                            This placement has not yet been
-                                            formally completed. Continue
-                                            monitoring validated hours,
-                                            Student records, and final
-                                            evaluation requirements.
+                                            @if (
+                                                $assignment->required_minutes > 0
+                                                && $assignment->credited_minutes >= $assignment->required_minutes
+                                            )
+
+                                                The required credited hours have been reached,
+                                                but this placement is not formally completed yet.
+                                                The Supervisor must finalize the evaluation and
+                                                confirm completion.
+
+                                            @else
+
+                                                This placement has not yet been
+                                                formally completed. Continue
+                                                monitoring credited hours,
+                                                Student records, and final
+                                                evaluation requirements.
+
+                                            @endif
 
                                         </div>
 
@@ -4726,20 +4437,15 @@
 
 
                                     @if (
-                                        $routeExists(
-                                            'supervisor.evaluations.index'
-                                        )
+                                        $routeExists('supervisor.evaluations.show')
+                                        || $routeExists('supervisor.evaluations.index')
                                     )
 
 
                                         <a
-                                            href="{{ route(
-                                                'supervisor.evaluations.index',
-                                                [
-                                                    'assignment' =>
-                                                        $assignment->id,
-                                                ]
-                                            ) }}"
+                                            href="{{ $routeExists('supervisor.evaluations.show')
+                                                ? route('supervisor.evaluations.show', $assignment)
+                                                : route('supervisor.evaluations.index', ['assignment' => $assignment->id]) }}"
                                             class="student-report-action"
                                         >
                                             Final Evaluation

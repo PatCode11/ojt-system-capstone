@@ -11,6 +11,7 @@ use App\Models\SupervisorEvaluation;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -108,6 +109,10 @@ class ReportController extends Controller
                     ],
                     'rendered_minutes'
                 )
+                ->withSum(
+                    'hourAdjustments as adjustment_minutes_sum',
+                    'minutes_delta'
+                )
                 ->latest('start_date')
                 ->latest('id')
                 ->paginate(15)
@@ -173,6 +178,30 @@ class ReportController extends Controller
                 ->sum(
                     'rendered_minutes'
                 );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Administrator Adjustments and Credited Hours
+        |--------------------------------------------------------------------------
+        |
+        | The adjustment total uses the same assignment filters as the
+        | attendance statistics, including company, status and dates.
+        |
+        */
+
+        $totalAdjustmentMinutes =
+            (int) DB::table('ojt_hour_adjustments')
+                ->whereIn(
+                    'ojt_assignment_id',
+                    (clone $assignmentQuery)
+                        ->select('ojt_assignments.id')
+                )
+                ->sum('minutes_delta');
+
+        $totalCreditedMinutes = max(
+            0,
+            $totalValidatedMinutes + $totalAdjustmentMinutes
+        );
 
         $pendingAttendanceCount =
             (clone $attendanceQuery)
@@ -241,6 +270,16 @@ class ReportController extends Controller
                 $totalValidatedMinutes
             );
 
+        $adjustmentHoursLabel =
+            $this->formatSignedMinutes(
+                $totalAdjustmentMinutes
+            );
+
+        $creditedHoursLabel =
+            $this->formatMinutes(
+                $totalCreditedMinutes
+            );
+
         return view(
             'admin.reports.index',
             compact(
@@ -253,6 +292,10 @@ class ReportController extends Controller
                 'completedAssignmentCount',
                 'totalValidatedMinutes',
                 'validatedHoursLabel',
+                'totalAdjustmentMinutes',
+                'adjustmentHoursLabel',
+                'totalCreditedMinutes',
+                'creditedHoursLabel',
                 'pendingAttendanceCount',
                 'pendingWorkLogCount',
                 'evaluationCount',
@@ -311,6 +354,10 @@ class ReportController extends Controller
                     ],
                     'rendered_minutes'
                 )
+                ->withSum(
+                    'hourAdjustments as adjustment_minutes_sum',
+                    'minutes_delta'
+                )
                 ->latest('start_date')
                 ->latest('id')
                 ->get();
@@ -325,9 +372,37 @@ class ReportController extends Controller
                     )
             );
 
+        $totalAdjustmentMinutes =
+            (int) $assignments->sum(
+                fn (OjtAssignment $assignment) =>
+                    (int) (
+                        $assignment->adjustment_minutes_sum
+                        ?? 0
+                    )
+            );
+
+        $totalCreditedMinutes =
+            (int) $assignments->sum(
+                fn (OjtAssignment $assignment) => max(
+                    0,
+                    (int) ($assignment->validated_minutes_sum ?? 0)
+                    + (int) ($assignment->adjustment_minutes_sum ?? 0)
+                )
+            );
+
         $validatedHoursLabel =
             $this->formatMinutes(
                 $totalValidatedMinutes
+            );
+
+        $adjustmentHoursLabel =
+            $this->formatSignedMinutes(
+                $totalAdjustmentMinutes
+            );
+
+        $creditedHoursLabel =
+            $this->formatMinutes(
+                $totalCreditedMinutes
             );
 
         return view(
@@ -335,7 +410,12 @@ class ReportController extends Controller
             compact(
                 'assignments',
                 'filters',
-                'validatedHoursLabel'
+                'validatedHoursLabel',
+                'totalValidatedMinutes',
+                'totalAdjustmentMinutes',
+                'adjustmentHoursLabel',
+                'totalCreditedMinutes',
+                'creditedHoursLabel'
             )
         );
     }
@@ -372,6 +452,10 @@ class ReportController extends Controller
                         },
                     ],
                     'rendered_minutes'
+                )
+                ->withSum(
+                    'hourAdjustments as adjustment_minutes_sum',
+                    'minutes_delta'
                 )
                 ->latest('start_date')
                 ->latest('id')
@@ -427,6 +511,8 @@ class ReportController extends Controller
                         'Assignment Status',
                         'Required Hours',
                         'Validated Hours',
+                        'Administrator Adjustments',
+                        'Credited Hours',
                         'Remaining Hours',
                         'Progress Percentage',
                         'Evaluation Rating',
@@ -455,15 +541,29 @@ class ReportController extends Controller
                             ?? 0
                         );
 
+                    $adjustmentMinutes =
+                        (int) (
+                            $assignment->adjustment_minutes_sum
+                            ?? 0
+                        );
+
+                    $creditedMinutes = max(
+                        0,
+                        $validatedMinutes + $adjustmentMinutes
+                    );
+
                     $requiredMinutes =
-                        (int) $assignment
-                            ->required_hours
-                        * 60;
+                        max(
+                            0,
+                            (int) round(
+                                (float) $assignment->required_hours * 60
+                            )
+                        );
 
                     $remainingMinutes = max(
                         0,
                         $requiredMinutes
-                        - $validatedMinutes
+                        - $creditedMinutes
                     );
 
                     $progress =
@@ -472,7 +572,7 @@ class ReportController extends Controller
                                 100,
                                 round(
                                     (
-                                        $validatedMinutes
+                                        $creditedMinutes
                                         / $requiredMinutes
                                     )
                                     * 100
@@ -527,6 +627,16 @@ class ReportController extends Controller
 
                             $this->formatMinutes(
                                 $validatedMinutes
+                            ),
+
+                            $this->csvSafe(
+                                $this->formatSignedMinutes(
+                                    $adjustmentMinutes
+                                )
+                            ),
+
+                            $this->formatMinutes(
+                                $creditedMinutes
                             ),
 
                             $this->formatMinutes(
@@ -887,6 +997,19 @@ class ReportController extends Controller
             $hours,
             $remainingMinutes
         );
+    }
+
+    /**
+     * Keep the sign visible for positive and negative adjustments.
+     */
+    private function formatSignedMinutes(int $minutes): string
+    {
+        if ($minutes === 0) {
+            return $this->formatMinutes(0);
+        }
+
+        return ($minutes > 0 ? '+' : '-')
+            . $this->formatMinutes(abs($minutes));
     }
 
     /**

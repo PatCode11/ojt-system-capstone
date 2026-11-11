@@ -1345,6 +1345,36 @@
     }
 
 
+    .student-hours-breakdown {
+        display: flex;
+        flex-wrap: wrap;
+
+        gap: 5px 15px;
+
+        margin-top: 11px;
+
+        color: var(--sv-muted);
+        font-size: 12px;
+        line-height: 1.5;
+    }
+
+
+    .student-hours-breakdown strong {
+        color: var(--sv-text);
+        font-weight: 850;
+    }
+
+
+    .student-hours-notice {
+        margin-top: 10px;
+
+        color: var(--sv-teal);
+        font-size: 12px;
+        font-weight: 750;
+        line-height: 1.5;
+    }
+
+
     /* ================================================================
        QUICK ACTIONS
        ================================================================ */
@@ -1956,6 +1986,10 @@
                     'dailyWorkLogs',
                     'finalEvaluation',
                 ])
+                ->withSum(
+                    'hourAdjustments as adjustment_minutes_sum',
+                    'minutes_delta'
+                )
                 ->latest('start_date')
                 ->get()
             : collect();
@@ -2108,23 +2142,35 @@
 
     /*
     |--------------------------------------------------------------------------
-    | Validated Hours Across Assigned Students
+    | Exact Hour Formatters
     |--------------------------------------------------------------------------
+    |
+    | The controller supplies the Supervisor's total credited hours.
+    | These helpers format each Student's hours without losing minutes.
+    |
     */
 
-    $validatedMinutes =
-        (int) $validatedAttendance
-            ->sum(
-                fn ($record) =>
-                    (int) (
-                        $record->rendered_minutes
-                        ?? 0
-                    )
+    $formatOjtMinutes =
+        static function (int $minutes): string {
+            $minutes = max(0, $minutes);
+
+            return sprintf(
+                '%dh %02dm',
+                intdiv($minutes, 60),
+                $minutes % 60
             );
+        };
 
 
-    $validatedHours =
-        $validatedMinutes / 60;
+    $formatSignedOjtMinutes =
+        static function (int $minutes) use ($formatOjtMinutes): string {
+            if ($minutes === 0) {
+                return $formatOjtMinutes(0);
+            }
+
+            return ($minutes > 0 ? '+' : '-')
+                . $formatOjtMinutes(abs($minutes));
+        };
 
 
     /*
@@ -2743,24 +2789,22 @@
 
 
             <span class="supervisor-summary-label">
-                Validated OJT Hours
+                Credited OJT Hours
             </span>
 
 
             <span class="supervisor-summary-value">
 
-                {{ number_format(
-                    $validatedHours,
-                    1
-                ) }}
+                {{ $creditedHoursLabel }}
 
             </span>
 
 
             <span class="supervisor-summary-note">
 
-                Combined validated hours
-                across your assigned placements.
+                Validated: {{ $validatedHoursLabel }}.
+                Admin adjustments: {{ $adjustmentHoursLabel }}.
+                Combined credited total across assigned placements.
 
             </span>
 
@@ -3275,9 +3319,18 @@
                                             );
 
 
-                                    $studentValidatedHours =
-                                        $studentValidatedMinutes
-                                        / 60;
+                                    $studentAdjustmentMinutes =
+                                        (int) (
+                                            $assignment->adjustment_minutes_sum ?? 0
+                                        );
+
+
+                                    $studentCreditedMinutes =
+                                        max(
+                                            0,
+                                            $studentValidatedMinutes
+                                            + $studentAdjustmentMinutes
+                                        );
 
 
                                     $studentRequiredHours =
@@ -3301,7 +3354,7 @@
                                                 100,
                                                 (int) round(
                                                     (
-                                                        $studentValidatedMinutes
+                                                        $studentCreditedMinutes
                                                         /
                                                         $studentRequiredMinutes
                                                     )
@@ -3309,6 +3362,14 @@
                                                 )
                                             )
                                             : 0;
+
+
+                                    $studentRemainingMinutes =
+                                        max(
+                                            0,
+                                            $studentRequiredMinutes
+                                            - $studentCreditedMinutes
+                                        );
 
 
                                     /*
@@ -3453,16 +3514,13 @@
 
 
                                                 <span class="supervised-student-stat-label">
-                                                    Validated Hours
+                                                    Credited Hours
                                                 </span>
 
 
                                                 <span class="supervised-student-stat-value">
 
-                                                    {{ number_format(
-                                                        $studentValidatedHours,
-                                                        1
-                                                    ) }}
+                                                    {{ $formatOjtMinutes($studentCreditedMinutes) }}
 
                                                 </span>
 
@@ -3535,7 +3593,7 @@
 
                                             <span class="student-progress-copy">
 
-                                                Validated OJT hour progress
+                                                Credited OJT hour progress
 
                                             </span>
 
@@ -3563,6 +3621,36 @@
 
 
                                         </div>
+
+
+                                        <div class="student-hours-breakdown">
+
+                                            <span>
+                                                Validated: <strong>{{ $formatOjtMinutes($studentValidatedMinutes) }}</strong>
+                                            </span>
+
+                                            <span>
+                                                Admin: <strong>{{ $formatSignedOjtMinutes($studentAdjustmentMinutes) }}</strong>
+                                            </span>
+
+                                            <span>
+                                                Remaining: <strong>{{ $formatOjtMinutes($studentRemainingMinutes) }}</strong>
+                                            </span>
+
+                                        </div>
+
+
+                                        @if (
+                                            $studentRequiredMinutes > 0
+                                            && $studentCreditedMinutes >= $studentRequiredMinutes
+                                            && $studentAssignmentStatus !== 'completed'
+                                        )
+
+                                            <p class="student-hours-notice">
+                                                Required hours reached. Formal OJT completion is still subject to the final evaluation and system completion checks.
+                                            </p>
+
+                                        @endif
 
 
                                     </div>
@@ -4261,9 +4349,9 @@
 
                                 <span class="supervisor-guide-description">
 
-                                    Track validated rendered
-                                    hours against each Student's
-                                    required training hours.
+                                    Track credited OJT hours,
+                                    including Administrator adjustments,
+                                    against required training hours.
 
                                 </span>
 
@@ -4292,9 +4380,10 @@
 
                                 <span class="supervisor-guide-description">
 
-                                    Complete the final evaluation
-                                    when the Student reaches the
-                                    appropriate stage of OJT.
+                                    Review the final evaluation when
+                                    the Student reaches the required
+                                    credited hours. Official completion
+                                    follows the system's completion rules.
 
                                 </span>
 
@@ -4364,7 +4453,8 @@
                         </strong>
 
                         Validated attendance contributes to a
-                        Student's official rendered OJT hours.
+                        Student's credited OJT hours. Administrator
+                        adjustments can also change credited hours.
                         Review the available attendance details,
                         Work Log information, and Supervisor
                         remarks before making a validation decision.

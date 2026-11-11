@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Mail\GmailApiTransport;
+
 use App\Models\AttendanceRecord;
 use App\Models\Company;
 use App\Models\DailyWorkLog;
@@ -23,8 +25,11 @@ use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
+
+use RuntimeException;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -41,6 +46,90 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        /*
+        |--------------------------------------------------------------------------
+        | Gmail API Mail Transport
+        |--------------------------------------------------------------------------
+        |
+        | Register the custom Gmail API transport.
+        |
+        | Gmail API sends email over HTTPS instead of SMTP.
+        |
+        | This transport can be used for:
+        |
+        | - Student password recovery
+        | - Supervisor password recovery
+        | - Other Laravel email notifications
+        |
+        | Credentials are loaded from config/services.php.
+        |
+        */
+
+        Mail::extend(
+            'gmail_api',
+            function (array $config = []): GmailApiTransport {
+
+                /*
+                |--------------------------------------------------------------------------
+                | Get Gmail API Credentials
+                |--------------------------------------------------------------------------
+                */
+
+                $clientId = config(
+                    'services.gmail_api.client_id'
+                );
+
+                $clientSecret = config(
+                    'services.gmail_api.client_secret'
+                );
+
+                $refreshToken = config(
+                    'services.gmail_api.refresh_token'
+                );
+
+                /*
+                |--------------------------------------------------------------------------
+                | Validate Gmail API Configuration
+                |--------------------------------------------------------------------------
+                |
+                | Prevent the mail transport from starting when
+                | required credentials are missing.
+                |
+                | Never include credential values in error messages.
+                |
+                */
+
+                if (
+                    ! is_string($clientId)
+                    || trim($clientId) === ''
+                    || ! is_string($clientSecret)
+                    || trim($clientSecret) === ''
+                    || ! is_string($refreshToken)
+                    || trim($refreshToken) === ''
+                ) {
+                    throw new RuntimeException(
+                        'Gmail API is not configured. '
+                        . 'Please set GOOGLE_GMAIL_CLIENT_ID, '
+                        . 'GOOGLE_GMAIL_CLIENT_SECRET, and '
+                        . 'GOOGLE_GMAIL_REFRESH_TOKEN '
+                        . 'in the application environment.'
+                    );
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Create Gmail API Transport
+                |--------------------------------------------------------------------------
+                */
+
+                return new GmailApiTransport(
+                    trim($clientId),
+                    trim($clientSecret),
+                    trim($refreshToken)
+                );
+            }
+        );
+
         /*
         |--------------------------------------------------------------------------
         | Database String Length Compatibility

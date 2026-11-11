@@ -557,6 +557,13 @@
     }
 
 
+    .report-information .report-filtered-totals {
+        margin-top: 12px;
+        color: var(--report-text);
+        font-weight: 750;
+    }
+
+
     /* ================================================================
        REPORT PANEL
        ================================================================ */
@@ -1191,6 +1198,17 @@
     }
 
 
+    .report-hours-breakdown {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        margin-top: 7px;
+        color: var(--report-muted);
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+
     /* ================================================================
        EVALUATION
        ================================================================ */
@@ -1697,6 +1715,29 @@
         };
 
 
+    $formatMinutes =
+        function (int $minutes): string {
+            $minutes = max(0, $minutes);
+
+            return sprintf(
+                '%dh %02dm',
+                intdiv($minutes, 60),
+                $minutes % 60
+            );
+        };
+
+
+    $formatSignedMinutes =
+        function (int $minutes) use ($formatMinutes): string {
+            if ($minutes === 0) {
+                return $formatMinutes(0);
+            }
+
+            return ($minutes > 0 ? '+' : '-')
+                . $formatMinutes(abs($minutes));
+        };
+
+
     $statusClass =
         function ($status) {
 
@@ -1761,7 +1802,7 @@
 
                 <p class="report-hero-description">
 
-                    Review Student OJT placements, validated rendered
+                    Review Student OJT placements, credited rendered
                     hours, participating Companies, assigned Supervisors,
                     final evaluations, and assignment progress.
 
@@ -1974,13 +2015,21 @@
 
                 The report connects each Student with their OJT
                 Company and Supervisor while summarizing required
-                hours, validated attendance progress, assignment
+                hours, credited OJT progress, assignment
                 lifecycle, and final evaluation information.
 
                 Use the printable view for formal documentation
                 and CSV export when the data needs to be reviewed
                 or processed outside the system.
 
+            </p>
+
+
+            <p class="report-filtered-totals">
+                Filtered hour totals:
+                {{ $validatedHoursLabel ?? '0h 00m' }} validated attendance
+                + {{ $adjustmentHoursLabel ?? '0h 00m' }} admin adjustments
+                = {{ $creditedHoursLabel ?? '0h 00m' }} credited.
             </p>
 
 
@@ -2148,7 +2197,7 @@
                             </th>
 
                             <th>
-                                Validated Hours
+                                Credited Hours
                             </th>
 
                             <th>
@@ -2231,24 +2280,32 @@
 
                                 /*
                                 |--------------------------------------------------------------------------
-                                | Validated Attendance
+                                | Validated Attendance and Administrator Adjustments
                                 |--------------------------------------------------------------------------
                                 */
 
                                 $validatedMinutes =
-                                    $assignment
-                                        ->attendanceRecords
-                                        ->where(
-                                            'status',
-                                            'validated'
-                                        )
-                                        ->sum(
-                                            'rendered_minutes'
-                                        );
+                                    (int) (
+                                        $assignment->validated_minutes_sum
+                                        ?? 0
+                                    );
 
 
-                                $validatedHours =
-                                    $validatedMinutes / 60;
+                                $adjustmentMinutes =
+                                    (int) (
+                                        $assignment->adjustment_minutes_sum
+                                        ?? 0
+                                    );
+
+
+                                $creditedMinutes = max(
+                                    0,
+                                    $validatedMinutes + $adjustmentMinutes
+                                );
+
+
+                                $creditedHours =
+                                    $creditedMinutes / 60;
 
 
                                 $requiredHours =
@@ -2260,15 +2317,21 @@
                                     );
 
 
+                                $requiredMinutes = max(
+                                    0,
+                                    (int) round($requiredHours * 60)
+                                );
+
+
                                 $progressPercent =
-                                    $requiredHours > 0
+                                    $requiredMinutes > 0
                                         ? min(
                                             100,
                                             round(
                                                 (
-                                                    $validatedHours
+                                                    $creditedMinutes
                                                     /
-                                                    $requiredHours
+                                                    $requiredMinutes
                                                 )
                                                 *
                                                 100
@@ -2451,7 +2514,7 @@
 
 
                                 {{-- ==========================================
-                                     VALIDATED HOURS
+                                     CREDITED HOURS
                                      ========================================== --}}
 
                                 <td>
@@ -2465,7 +2528,7 @@
                                             <span>
 
                                                 {{ number_format(
-                                                    $validatedHours,
+                                                    $creditedHours,
                                                     2
                                                 ) }}
 
@@ -2496,8 +2559,18 @@
 
 
                                         <span class="report-hours-percent">
-                                            Validated attendance progress
+                                            Total credited OJT progress
                                         </span>
+
+
+                                        <div class="report-hours-breakdown">
+                                            <span>
+                                                Attendance: {{ $formatMinutes($validatedMinutes) }}
+                                            </span>
+                                            <span>
+                                                Admin: {{ $formatSignedMinutes($adjustmentMinutes) }}
+                                            </span>
+                                        </div>
 
 
                                     </div>

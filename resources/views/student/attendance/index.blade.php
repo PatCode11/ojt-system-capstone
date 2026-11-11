@@ -197,6 +197,13 @@
 
 @push('styles')
 
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+>
+
 <style>
     .attendance-page {
         --navy-950: #07192D;
@@ -1976,6 +1983,84 @@
     .selfie-feedback.error { background:#FEF2F2; color:#991B1B; border:1px solid #FECACA; }
     .selfie-feedback.info { background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE; }
     @media (max-width:560px) { .selfie-choices { grid-template-columns:1fr; } }
+
+    /* GPS map and reverse-geocoded address */
+    .ojt-location-note {
+        margin: 13px 0 0;
+        color: #475569;
+        font-size: 12px;
+        line-height: 1.65;
+    }
+
+    .ojt-location-panel[hidden] { display: none !important; }
+    .ojt-location-panel {
+        margin-top: 18px;
+        border: 1px solid #D5E2F2;
+        background: #F8FBFF;
+        border-radius: 14px;
+        overflow: hidden;
+    }
+
+    .ojt-location-panel-heading {
+        padding: 16px 17px 10px;
+        color: #102A4A;
+        font-weight: 800;
+        font-size: 15px;
+    }
+
+    .ojt-location-map {
+        width: 100%;
+        height: 300px;
+        background: #E5EDF7;
+        z-index: 0;
+    }
+
+    .ojt-location-fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        padding: 15px 17px;
+    }
+
+    .ojt-location-field {
+        min-width: 0;
+        padding: 11px 13px;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        background: #fff;
+    }
+
+    .ojt-location-field-wide { grid-column: 1 / -1; }
+    .ojt-location-field-label {
+        display: block;
+        margin-bottom: 5px;
+        color: #64748B;
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+    }
+
+    .ojt-location-field-value {
+        color: #0F172A;
+        font-size: 13px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+    }
+
+    .ojt-location-status {
+        margin: 0;
+        padding: 0 17px 15px;
+        color: #64748B;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+
+    @media (max-width: 560px) {
+        .ojt-location-map { height: 250px; }
+        .ojt-location-fields { grid-template-columns: 1fr; }
+        .ojt-location-field-wide { grid-column: auto; }
+    }
 </style>
 
 @endpush
@@ -3147,6 +3232,61 @@
                                         </div>
 
 
+                                        <p class="ojt-location-note">
+                                            After you allow GPS detection, your coordinates will be
+                                            used to show your position on an OpenStreetMap map and
+                                            to look up the nearest available address. The address
+                                            is an estimate; GPS accuracy is shown above.
+                                        </p>
+
+                                        <section
+                                            class="ojt-location-panel"
+                                            data-reverse-url="{{ route('student.attendance.location.reverse') }}"
+                                            aria-label="Detected location and map"
+                                            hidden
+                                        >
+                                            <div class="ojt-location-panel-heading">
+                                                Your Current Location
+                                            </div>
+
+                                            <div
+                                                class="ojt-location-map"
+                                                role="img"
+                                                aria-label="Map centered on your detected location"
+                                            ></div>
+
+                                            <div class="ojt-location-fields">
+                                                <div class="ojt-location-field">
+                                                    <span class="ojt-location-field-label">City / Municipality</span>
+                                                    <span class="ojt-location-field-value" data-location-city>Looking up...</span>
+                                                </div>
+
+                                                <div class="ojt-location-field">
+                                                    <span class="ojt-location-field-label">Barangay / Area</span>
+                                                    <span class="ojt-location-field-value" data-location-barangay>Looking up...</span>
+                                                </div>
+
+                                                <div class="ojt-location-field">
+                                                    <span class="ojt-location-field-label">Province</span>
+                                                    <span class="ojt-location-field-value" data-location-province>Looking up...</span>
+                                                </div>
+
+                                                <div class="ojt-location-field">
+                                                    <span class="ojt-location-field-label">GPS Accuracy</span>
+                                                    <span class="ojt-location-field-value" data-location-accuracy>—</span>
+                                                </div>
+
+                                                <div class="ojt-location-field ojt-location-field-wide">
+                                                    <span class="ojt-location-field-label">Approximate Street Address</span>
+                                                    <span class="ojt-location-field-value" data-location-address>Looking up...</span>
+                                                </div>
+                                            </div>
+
+                                            <p class="ojt-location-status" data-location-status aria-live="polite">
+                                                Waiting for GPS verification.
+                                            </p>
+                                        </section>
+
                                         <div class="gps-error"></div>
 
                                     </div>
@@ -3979,6 +4119,12 @@
 
 @push('scripts')
 
+<script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+></script>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const forms =
@@ -4014,6 +4160,30 @@ document.addEventListener('DOMContentLoaded', function () {
         const gpsError =
             form.querySelector('.gps-error');
 
+        const locationPanel =
+            form.querySelector('.ojt-location-panel');
+
+        const mapElement =
+            locationPanel?.querySelector('.ojt-location-map');
+
+        const locationCity =
+            locationPanel?.querySelector('[data-location-city]');
+
+        const locationBarangay =
+            locationPanel?.querySelector('[data-location-barangay]');
+
+        const locationProvince =
+            locationPanel?.querySelector('[data-location-province]');
+
+        const locationAccuracy =
+            locationPanel?.querySelector('[data-location-accuracy]');
+
+        const locationAddress =
+            locationPanel?.querySelector('[data-location-address]');
+
+        const locationStatus =
+            locationPanel?.querySelector('[data-location-status]');
+
         const selfieInput =
             form.querySelector('.selfie-input');
 
@@ -4041,6 +4211,152 @@ document.addEventListener('DOMContentLoaded', function () {
 
         let locationReady = false;
         let selfieReady = false;
+        let attendanceMap = null;
+        let attendanceMarker = null;
+        let attendanceAccuracyCircle = null;
+        let locationRequestId = 0;
+        let locationAbortController = null;
+
+        function setLocationText(element, value) {
+            if (element) {
+                element.textContent = value || 'Not available';
+            }
+        }
+
+        async function showLocationDetails() {
+            if (! locationReady || ! locationPanel) {
+                return;
+            }
+
+            const latitude = Number(latitudeInput?.value);
+            const longitude = Number(longitudeInput?.value);
+            const accuracy = Number(accuracyInput?.value);
+
+            if (
+                ! Number.isFinite(latitude)
+                || ! Number.isFinite(longitude)
+                || Math.abs(latitude) > 90
+                || Math.abs(longitude) > 180
+            ) {
+                return;
+            }
+
+            locationPanel.hidden = false;
+            setLocationText(
+                locationAccuracy,
+                Number.isFinite(accuracy) && accuracy >= 0
+                    ? accuracy.toFixed(1) + ' meters'
+                    : 'Not available'
+            );
+
+            if (window.L && mapElement) {
+                if (! attendanceMap) {
+                    attendanceMap = L.map(mapElement, {
+                        scrollWheelZoom: false,
+                    });
+
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+                        maxZoom: 19,
+                    }).addTo(attendanceMap);
+                }
+
+                const coordinates = [latitude, longitude];
+                attendanceMap.setView(coordinates, 17);
+
+                if (attendanceMarker) {
+                    attendanceMarker.setLatLng(coordinates);
+                } else {
+                    attendanceMarker = L.marker(coordinates)
+                        .addTo(attendanceMap)
+                        .bindPopup('Your detected GPS position');
+                }
+
+                if (attendanceAccuracyCircle) {
+                    attendanceAccuracyCircle.setLatLng(coordinates);
+                    attendanceAccuracyCircle.setRadius(
+                        Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : 0
+                    );
+                } else {
+                    attendanceAccuracyCircle = L.circle(coordinates, {
+                        radius: Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : 0,
+                        color: '#2563EB',
+                        fillColor: '#93C5FD',
+                        fillOpacity: 0.2,
+                        weight: 2,
+                    }).addTo(attendanceMap);
+                }
+
+                requestAnimationFrame(() => attendanceMap.invalidateSize());
+                setTimeout(() => attendanceMap?.invalidateSize(), 150);
+            } else if (mapElement) {
+                mapElement.textContent =
+                    'Map could not load. Please check your internet connection.';
+            }
+
+            locationAbortController?.abort();
+            locationAbortController = new AbortController();
+            const currentRequestId = ++locationRequestId;
+
+            setLocationText(locationCity, 'Looking up...');
+            setLocationText(locationBarangay, 'Looking up...');
+            setLocationText(locationProvince, 'Looking up...');
+            setLocationText(locationAddress, 'Looking up...');
+            setLocationText(locationStatus, 'Finding the nearest mapped address...');
+
+            const csrfToken = form.querySelector('input[name="_token"]')?.value;
+
+            try {
+                const response = await fetch(locationPanel.dataset.reverseUrl, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken || '',
+                    },
+                    body: JSON.stringify({ latitude, longitude }),
+                    signal: locationAbortController.signal,
+                });
+
+                if (! response.ok) {
+                    throw new Error('Address service returned HTTP ' + response.status);
+                }
+
+                const payload = await response.json();
+
+                if (! payload.success || ! payload.location) {
+                    throw new Error('No location details returned');
+                }
+
+                if (currentRequestId !== locationRequestId) {
+                    return;
+                }
+
+                const result = payload.location;
+                setLocationText(locationCity, result.city);
+                setLocationText(locationBarangay, result.barangay);
+                setLocationText(locationProvince, result.province);
+                setLocationText(locationAddress, result.address);
+                setLocationText(
+                    locationStatus,
+                    'Address is estimated from map data. Your GPS coordinates and accuracy are shown above.'
+                );
+            } catch (error) {
+                if (error.name === 'AbortError' || currentRequestId !== locationRequestId) {
+                    return;
+                }
+
+                setLocationText(locationCity, 'Not available');
+                setLocationText(locationBarangay, 'Not available');
+                setLocationText(locationProvince, 'Not available');
+                setLocationText(locationAddress, 'Address lookup temporarily unavailable');
+                setLocationText(
+                    locationStatus,
+                    'GPS has been verified. You can still record attendance; the map address is optional.'
+                );
+            }
+        }
 
 
         function updateSubmitState() {
@@ -4089,6 +4405,8 @@ document.addEventListener('DOMContentLoaded', function () {
             gpsResult?.classList.add(
                 'visible'
             );
+
+            showLocationDetails();
         }
 
 
@@ -4165,6 +4483,8 @@ document.addEventListener('DOMContentLoaded', function () {
                             'visible'
                         );
 
+                        showLocationDetails();
+
                         gpsError?.classList.remove(
                             'visible'
                         );
@@ -4205,6 +4525,12 @@ document.addEventListener('DOMContentLoaded', function () {
                         gpsResult?.classList.remove(
                             'visible'
                         );
+
+                        locationAbortController?.abort();
+                        locationRequestId++;
+                        if (locationPanel) {
+                            locationPanel.hidden = true;
+                        }
 
 
                         if (gpsError) {

@@ -248,6 +248,8 @@ class StudentTimesheetController extends Controller
         $assignment->loadMissing([
             'company',
             'supervisor',
+            'finalEvaluation',
+            'completedBy',
         ]);
 
 
@@ -256,8 +258,8 @@ class StudentTimesheetController extends Controller
         | Official Timesheet Summary
         |--------------------------------------------------------------------------
         |
-        | Only Supervisor-validated parent AttendanceRecord rendered_minutes
-        | contribute to official OJT progress.
+        | Official credited minutes are validated attendance plus signed
+        | Administrator adjustments. Original attendance remains unchanged.
         |
         */
 
@@ -267,8 +269,7 @@ class StudentTimesheetController extends Controller
 
 
         $requiredMinutes =
-            $requiredHours
-            * 60;
+            max(0, $requiredHours * 60);
 
 
         $validatedMinutes =
@@ -287,11 +288,23 @@ class StudentTimesheetController extends Controller
                 );
 
 
+        $adjustmentMinutes =
+            (int) $assignment
+                ->hourAdjustments()
+                ->sum('minutes_delta');
+
+
+        $creditedMinutes = max(
+            0,
+            $validatedMinutes + $adjustmentMinutes
+        );
+
+
         $remainingMinutes =
             max(
                 0,
                 $requiredMinutes
-                - $validatedMinutes
+                - $creditedMinutes
             );
 
 
@@ -301,7 +314,7 @@ class StudentTimesheetController extends Controller
                     100,
                     round(
                         (
-                            $validatedMinutes
+                            $creditedMinutes
                             /
                             $requiredMinutes
                         )
@@ -310,6 +323,31 @@ class StudentTimesheetController extends Controller
                     )
                 )
                 : 0.0;
+
+
+        $hoursRequirementMet =
+            $requiredMinutes > 0
+            && $creditedMinutes >= $requiredMinutes;
+
+
+        $officiallyCompleted =
+            $assignment->status === OjtAssignment::STATUS_COMPLETED;
+
+
+        $evaluation = $assignment->finalEvaluation;
+
+
+        $evaluationData = $evaluation
+            ? [
+                'id' => $evaluation->id,
+                'recommendation' => $evaluation->recommendation,
+                'evaluated_at' => $evaluation->evaluated_at
+                    ? CarbonImmutable::parse($evaluation->evaluated_at)
+                        ->toIso8601String()
+                    : null,
+                'final_comments' => $evaluation->final_comments,
+            ]
+            : null;
 
 
         /*
@@ -663,8 +701,20 @@ class StudentTimesheetController extends Controller
                     $assignment->status,
 
                 'completed' =>
-                    $assignment->status
-                    === OjtAssignment::STATUS_COMPLETED,
+                    $officiallyCompleted,
+
+                'completed_at' => $assignment->completed_at
+                    ?->toIso8601String(),
+
+                'completed_by' => $assignment->completedBy
+                    ?->name,
+
+                'completion_remarks' =>
+                    $assignment->completion_remarks,
+
+                'hours_requirement_met' => $hoursRequirementMet,
+
+                'final_evaluation' => $evaluationData,
 
                 'required_hours' =>
                     $requiredHours,
@@ -718,6 +768,23 @@ class StudentTimesheetController extends Controller
                     $this->formatMinutes(
                         $validatedMinutes
                     ),
+
+                'adjustment_minutes' => $adjustmentMinutes,
+
+                'adjustment_hours_label' =>
+                    $this->formatSignedMinutes($adjustmentMinutes),
+
+                'credited_minutes' => $creditedMinutes,
+
+                'credited_hours_label' =>
+                    $this->formatMinutes($creditedMinutes),
+
+                'required_hours_label' =>
+                    $this->formatMinutes($requiredMinutes),
+
+                'hours_requirement_met' => $hoursRequirementMet,
+
+                'officially_completed' => $officiallyCompleted,
 
                 'remaining_minutes' =>
                     $remainingMinutes,
@@ -827,6 +894,20 @@ class StudentTimesheetController extends Controller
             'validated_hours_label' =>
                 '0h 00m',
 
+            'adjustment_minutes' => 0,
+
+            'adjustment_hours_label' => '0h 00m',
+
+            'credited_minutes' => 0,
+
+            'credited_hours_label' => '0h 00m',
+
+            'required_hours_label' => '0h 00m',
+
+            'hours_requirement_met' => false,
+
+            'officially_completed' => false,
+
             'remaining_minutes' =>
                 0,
 
@@ -886,5 +967,16 @@ class StudentTimesheetController extends Controller
             $hours,
             $remainingMinutes
         );
+    }
+
+
+    private function formatSignedMinutes(int $minutes): string
+    {
+        if ($minutes === 0) {
+            return '0h 00m';
+        }
+
+        return ($minutes > 0 ? '+' : '-')
+            . $this->formatMinutes(abs($minutes));
     }
 }

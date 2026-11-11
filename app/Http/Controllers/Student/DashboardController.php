@@ -34,14 +34,34 @@ class DashboardController extends Controller
             abort(403);
         }
 
-        $profile =
-            $user->studentProfile;
+        $profile = $user->studentProfile;
 
         $assignment = null;
 
+        /*
+        |--------------------------------------------------------------------------
+        | OJT Hour Statistics
+        |--------------------------------------------------------------------------
+        |
+        | Validated minutes come from supervisor-validated attendance.
+        |
+        | Adjustment minutes come from administrator hour adjustments.
+        |
+        | Credited minutes represent the combined official OJT hours.
+        |
+        */
+
         $validatedMinutes = 0;
 
+        $adjustmentMinutes = 0;
+
+        $creditedMinutes = 0;
+
+        $requiredMinutes = 0;
+
         $remainingMinutes = 0;
+
+        $creditedProgressPercentage = 0;
 
         $todayAttendance = null;
 
@@ -52,11 +72,8 @@ class DashboardController extends Controller
         */
 
         if ($profile) {
-            $assignment =
-                $assignmentService
-                    ->displayAssignment(
-                        $profile
-                    );
+            $assignment = $assignmentService
+                ->displayAssignment($profile);
         }
 
         /*
@@ -66,57 +83,140 @@ class DashboardController extends Controller
         */
 
         if ($assignment) {
-            $validatedMinutes =
-                (int) AttendanceRecord::query()
-                    ->where(
-                        'ojt_assignment_id',
-                        $assignment->id
-                    )
-                    ->where(
-                        'status',
-                        AttendanceRecord::STATUS_VALIDATED
-                    )
-                    ->sum(
-                        'rendered_minutes'
-                    );
 
-            $requiredMinutes =
-                $assignment->required_hours
-                * 60;
+            /*
+            |--------------------------------------------------------------
+            | Supervisor-Validated Attendance Hours
+            |--------------------------------------------------------------
+            */
+
+            $validatedMinutes = (int) AttendanceRecord::query()
+                ->where(
+                    'ojt_assignment_id',
+                    $assignment->id
+                )
+                ->where(
+                    'status',
+                    AttendanceRecord::STATUS_VALIDATED
+                )
+                ->sum('rendered_minutes');
+
+            /*
+            |--------------------------------------------------------------
+            | Administrator Hour Adjustments
+            |--------------------------------------------------------------
+            |
+            | Positive values add credited hours.
+            | Negative values deduct credited hours.
+            |
+            | These adjustments do not modify attendance records.
+            |
+            */
+
+            $adjustmentMinutes = (int) $assignment
+                ->hourAdjustments()
+                ->sum('minutes_delta');
+
+            /*
+            |--------------------------------------------------------------
+            | Total Credited OJT Hours
+            |--------------------------------------------------------------
+            */
+
+            $creditedMinutes = max(
+                0,
+                $validatedMinutes + $adjustmentMinutes
+            );
+
+            /*
+            |--------------------------------------------------------------
+            | Required OJT Hours
+            |--------------------------------------------------------------
+            */
+
+            $requiredMinutes = max(
+                0,
+                (int) round(
+                    (float) $assignment->required_hours * 60
+                )
+            );
+
+            /*
+            |--------------------------------------------------------------
+            | Remaining OJT Hours
+            |--------------------------------------------------------------
+            */
 
             $remainingMinutes = max(
                 0,
-                $requiredMinutes
-                - $validatedMinutes
+                $requiredMinutes - $creditedMinutes
             );
 
-            $today =
-                CarbonImmutable::now(
-                    self::BUSINESS_TIMEZONE
-                )->toDateString();
+            /*
+            |--------------------------------------------------------------
+            | OJT Completion Percentage
+            |--------------------------------------------------------------
+            */
 
-            $todayAttendance =
-                AttendanceRecord::query()
-                    ->where(
-                        'ojt_assignment_id',
-                        $assignment->id
+            if ($requiredMinutes > 0) {
+                $creditedProgressPercentage = min(
+                    100,
+                    max(
+                        0,
+                        (int) round(
+                            ($creditedMinutes / $requiredMinutes) * 100
+                        )
                     )
-                    ->where(
-                        'attendance_date',
-                        $today
-                    )
-                    ->first();
+                );
+            }
+
+            /*
+            |--------------------------------------------------------------
+            | Today's Attendance
+            |--------------------------------------------------------------
+            */
+
+            $today = CarbonImmutable::now(
+                self::BUSINESS_TIMEZONE
+            )->toDateString();
+
+            $todayAttendance = AttendanceRecord::query()
+                ->where(
+                    'ojt_assignment_id',
+                    $assignment->id
+                )
+                ->where(
+                    'attendance_date',
+                    $today
+                )
+                ->first();
         }
 
-        $validatedHoursLabel =
-            $this->formatMinutes(
-                $validatedMinutes
-            );
+        /*
+        |--------------------------------------------------------------------------
+        | Display Labels
+        |--------------------------------------------------------------------------
+        */
 
-        $remainingHoursLabel =
-            $this->formatMinutes(
-                $remainingMinutes
-            );
+        $validatedHoursLabel = $this->formatMinutes(
+            $validatedMinutes
+        );
+
+        $adjustmentHoursLabel = $this->formatSignedMinutes(
+            $adjustmentMinutes
+        );
+
+        $creditedHoursLabel = $this->formatMinutes(
+            $creditedMinutes
+        );
+
+        $requiredHoursLabel = $this->formatMinutes(
+            $requiredMinutes
+        );
+
+        $remainingHoursLabel = $this->formatMinutes(
+            $remainingMinutes
+        );
 
         /*
         |--------------------------------------------------------------------------
@@ -124,17 +224,20 @@ class DashboardController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $assignmentCompleted =
-            $assignment
-            && $assignment->status
-                === OjtAssignment::STATUS_COMPLETED;
+        $assignmentCompleted = $assignment
+            && $assignment->status === OjtAssignment::STATUS_COMPLETED;
 
-        $todayAttendanceLabel =
-            $assignmentCompleted
-                ? 'OJT Completed'
-                : $this->attendanceStatusLabel(
-                    $todayAttendance
-                );
+        $todayAttendanceLabel = $assignmentCompleted
+            ? 'OJT Completed'
+            : $this->attendanceStatusLabel(
+                $todayAttendance
+            );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Student Dashboard
+        |--------------------------------------------------------------------------
+        */
 
         return view(
             'student.dashboard',
@@ -142,10 +245,24 @@ class DashboardController extends Controller
                 'profile',
                 'assignment',
                 'assignmentCompleted',
+
                 'validatedMinutes',
                 'validatedHoursLabel',
+
+                'adjustmentMinutes',
+                'adjustmentHoursLabel',
+
+                'creditedMinutes',
+                'creditedHoursLabel',
+
+                'requiredMinutes',
+                'requiredHoursLabel',
+
                 'remainingMinutes',
                 'remainingHoursLabel',
+
+                'creditedProgressPercentage',
+
                 'todayAttendance',
                 'todayAttendanceLabel'
             )
@@ -158,19 +275,46 @@ class DashboardController extends Controller
     private function formatMinutes(
         int $minutes
     ): string {
-        $hours =
-            intdiv(
-                $minutes,
-                60
-            );
+        $minutes = max(
+            0,
+            $minutes
+        );
 
-        $remainingMinutes =
-            $minutes % 60;
+        $hours = intdiv(
+            $minutes,
+            60
+        );
+
+        $remainingMinutes = $minutes % 60;
 
         return sprintf(
             '%dh %02dm',
             $hours,
             $remainingMinutes
+        );
+    }
+
+    /**
+     * Format signed administrator adjustments.
+     *
+     * Examples:
+     * +480h 00m
+     * -2h 30m
+     * 0h 00m
+     */
+    private function formatSignedMinutes(
+        int $minutes
+    ): string {
+        if ($minutes === 0) {
+            return $this->formatMinutes(0);
+        }
+
+        $sign = $minutes > 0
+            ? '+'
+            : '-';
+
+        return $sign . $this->formatMinutes(
+            abs($minutes)
         );
     }
 
@@ -192,17 +336,13 @@ class DashboardController extends Controller
         }
 
         return match ($attendance->status) {
-            AttendanceRecord::STATUS_PENDING =>
-                'Pending',
+            AttendanceRecord::STATUS_PENDING => 'Pending',
 
-            AttendanceRecord::STATUS_VALIDATED =>
-                'Validated',
+            AttendanceRecord::STATUS_VALIDATED => 'Validated',
 
-            AttendanceRecord::STATUS_REJECTED =>
-                'Rejected',
+            AttendanceRecord::STATUS_REJECTED => 'Rejected',
 
-            default =>
-                'In Progress',
+            default => 'In Progress',
         };
     }
 }

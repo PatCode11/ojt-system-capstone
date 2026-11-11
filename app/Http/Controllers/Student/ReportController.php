@@ -37,7 +37,13 @@ class ReportController extends Controller
 
         $requiredHours = 0;
 
+        $requiredMinutes = 0;
+
         $validatedMinutes = 0;
+
+        $adjustmentMinutes = 0;
+
+        $creditedMinutes = 0;
 
         $remainingMinutes = 0;
 
@@ -98,7 +104,7 @@ class ReportController extends Controller
 
         if ($assignment) {
             $requiredHours =
-                (int) $assignment->required_hours;
+                (float) $assignment->required_hours;
 
             $validatedAttendance =
                 AttendanceRecord::query()
@@ -149,6 +155,26 @@ class ReportController extends Controller
                     ->sum(
                         'rendered_minutes'
                     );
+
+            /*
+            |--------------------------------------------------------------------------
+            | Administrator Hour Adjustments
+            |--------------------------------------------------------------------------
+            |
+            | The attendance count remains separate from administrator adjustments.
+            | Both sources contribute to the student's credited OJT hour total.
+            |
+            */
+
+            $adjustmentMinutes =
+                (int) $assignment
+                    ->hourAdjustments()
+                    ->sum('minutes_delta');
+
+            $creditedMinutes = max(
+                0,
+                $validatedMinutes + $adjustmentMinutes
+            );
 
             /*
             |--------------------------------------------------------------------------
@@ -214,13 +240,12 @@ class ReportController extends Controller
             */
 
             $requiredMinutes =
-                $requiredHours
-                * 60;
+                max(0, (int) round($requiredHours * 60));
 
             $remainingMinutes = max(
                 0,
                 $requiredMinutes
-                - $validatedMinutes
+                - $creditedMinutes
             );
 
             $completionPercentage =
@@ -229,7 +254,7 @@ class ReportController extends Controller
                         100,
                         round(
                             (
-                                $validatedMinutes
+                                $creditedMinutes
                                 / $requiredMinutes
                             ) * 100
                         )
@@ -284,6 +309,22 @@ class ReportController extends Controller
                 $validatedMinutes
             );
 
+        $adjustmentHoursLabel =
+            $this->formatSignedMinutes(
+                $adjustmentMinutes
+            );
+
+        $creditedHoursLabel =
+            $this->formatMinutes(
+                $creditedMinutes
+            );
+
+        $validatedHours = $validatedMinutes / 60;
+
+        $creditedHours = $creditedMinutes / 60;
+
+        $remainingHours = $remainingMinutes / 60;
+
         $remainingHoursLabel =
             $this->formatMinutes(
                 $remainingMinutes
@@ -301,10 +342,18 @@ class ReportController extends Controller
                 'assignment',
                 'assignmentCompleted',
                 'requiredHours',
+                'requiredMinutes',
                 'validatedMinutes',
                 'validatedHoursLabel',
+                'validatedHours',
+                'adjustmentMinutes',
+                'adjustmentHoursLabel',
+                'creditedMinutes',
+                'creditedHoursLabel',
+                'creditedHours',
                 'remainingMinutes',
                 'remainingHoursLabel',
+                'remainingHours',
                 'completionPercentage',
                 'validatedAttendance',
                 'pendingAttendance',
@@ -338,5 +387,18 @@ class ReportController extends Controller
             $hours,
             $remainingMinutes
         );
+    }
+
+    /**
+     * Format an administrator adjustment with its positive or negative sign.
+     */
+    private function formatSignedMinutes(int $minutes): string
+    {
+        if ($minutes === 0) {
+            return $this->formatMinutes(0);
+        }
+
+        return ($minutes > 0 ? '+' : '-')
+            . $this->formatMinutes(abs($minutes));
     }
 }

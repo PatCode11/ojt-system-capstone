@@ -21,59 +21,194 @@ class EvaluationController extends Controller
      * to the authenticated Supervisor.
      */
     public function index(
-        Request $request,
-        OjtAssignmentCompletionService $completionService
+        Request $request
     ): View {
         $supervisor =
             $this->supervisor(
                 $request
             );
 
-        $assignments =
+        /*
+        |--------------------------------------------------------------------------
+        | Search And Filter
+        |--------------------------------------------------------------------------
+        |
+        | Apply filters before pagination so that Students on later pages
+        | can still be found. The query is always scoped to this Supervisor.
+        |
+        */
+
+        $filters = $request->validate([
+            'search' => [
+                'nullable',
+                'string',
+                'max:100',
+            ],
+            'status' => [
+                'nullable',
+                Rule::in([
+                    'submitted',
+                    'pending',
+                    'recommended',
+                    'needs_improvement',
+                    'completed',
+                    'active',
+                ]),
+            ],
+        ]);
+
+        $search = trim((string) ($filters['search'] ?? ''));
+        $statusFilter = (string) ($filters['status'] ?? '');
+
+        $baseQuery =
             OjtAssignment::query()
-                ->with([
-                    'studentProfile.user',
-                    'company',
-                    'finalEvaluation.evaluator',
-                ])
                 ->where(
                     'supervisor_id',
                     $supervisor->id
-                )
-                ->whereIn(
-                    'status',
-                    [
-                        OjtAssignment::STATUS_ACTIVE,
-                        OjtAssignment::STATUS_COMPLETED,
-                    ]
-                )
-                ->latest('start_date')
-                ->latest('id')
-                ->paginate(12);
+                );
 
         /*
         |--------------------------------------------------------------------------
-        | Completion / Evaluation Status
+        | Overall Statistics (Not Limited To The Current Page)
         |--------------------------------------------------------------------------
         */
 
-        $summaries = [];
+        $statistics = [
+            'assignmentCount' =>
+                (clone $baseQuery)->count(),
 
-        foreach (
-            $assignments->getCollection()
-            as $assignment
-        ) {
-            $summaries[$assignment->id] =
-                $completionService->summary(
-                    $assignment
-                );
+            'completedAssignmentCount' =>
+                (clone $baseQuery)
+                    ->where('status', OjtAssignment::STATUS_COMPLETED)
+                    ->count(),
+
+            'submittedEvaluationCount' =>
+                (clone $baseQuery)
+                    ->whereHas('finalEvaluation')
+                    ->count(),
+
+            'recommendedEvaluationCount' =>
+                (clone $baseQuery)
+                    ->whereHas(
+                        'finalEvaluation',
+                        fn ($query) => $query->where(
+                            'recommendation',
+                            SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                        )
+                    )
+                    ->count(),
+
+            'awaitingEvaluationCount' =>
+                (clone $baseQuery)
+                    ->where('status', OjtAssignment::STATUS_ACTIVE)
+                    ->whereDoesntHave('finalEvaluation')
+                    ->count(),
+        ];
+
+        $assignmentsQuery = clone $baseQuery;
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+
+            $assignmentsQuery->where(
+                function ($query) use ($like): void {
+                    $query
+                        ->whereHas(
+                            'studentProfile',
+                            function ($studentQuery) use ($like): void {
+                                $studentQuery
+                                    ->where('student_number', 'like', $like)
+                                    ->orWhereHas(
+                                        'user',
+                                        fn ($userQuery) => $userQuery
+                                            ->where('name', 'like', $like)
+                                    );
+                            }
+                        )
+                        ->orWhereHas(
+                            'company',
+                            fn ($companyQuery) => $companyQuery
+                                ->where('name', 'like', $like)
+                        )
+                        ->orWhereHas(
+                            'finalEvaluation',
+                            fn ($evaluationQuery) => $evaluationQuery
+                                ->where('recommendation', 'like', $like)
+                        )
+                        ->orWhere('status', 'like', $like);
+                }
+            );
         }
+
+        switch ($statusFilter) {
+            case 'submitted':
+                $assignmentsQuery->whereHas('finalEvaluation');
+                break;
+
+            case 'pending':
+                $assignmentsQuery
+                    ->where('status', OjtAssignment::STATUS_ACTIVE)
+                    ->whereDoesntHave('finalEvaluation');
+                break;
+
+            case 'recommended':
+            case 'needs_improvement':
+                $assignmentsQuery->whereHas(
+                    'finalEvaluation',
+                    fn ($query) => $query->where(
+                        'recommendation',
+                        $statusFilter
+                    )
+                );
+                break;
+
+            case 'completed':
+                $assignmentsQuery->where(
+                    'status',
+                    OjtAssignment::STATUS_COMPLETED
+                );
+                break;
+
+            case 'active':
+                $assignmentsQuery->where(
+                    'status',
+                    OjtAssignment::STATUS_ACTIVE
+                );
+                break;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | One Page With Its Required Relationships
+        |--------------------------------------------------------------------------
+        |
+        | The view reuses these loaded records; it does not query all of the
+        | Supervisor's assignments again. Completion logic on show/store/update
+        | continues to use OjtAssignmentCompletionService.
+        |
+        */
+
+        $assignments = $assignmentsQuery
+            ->with([
+                'studentProfile.user',
+                'company',
+                'attendanceRecords',
+                'dailyWorkLogs',
+                'hourAdjustments',
+                'finalEvaluation.evaluator',
+            ])
+            ->latest('start_date')
+            ->latest('id')
+            ->paginate(12)
+            ->withQueryString();
 
         return view(
             'supervisor.evaluations.index',
             compact(
                 'assignments',
-                'summaries'
+                'statistics',
+                'search',
+                'statusFilter'
             )
         );
     }
@@ -139,11 +274,15 @@ class EvaluationController extends Controller
                 $request
             );
 
+        $adminOverrideConfirmed =
+            $request->boolean('confirm_admin_adjustment_override');
+
         DB::transaction(
             function () use (
                 $assignment,
                 $supervisor,
                 $validated,
+                $adminOverrideConfirmed,
                 $completionService
             ): void {
                 /*
@@ -230,6 +369,18 @@ class EvaluationController extends Controller
                     ]);
                 }
 
+                if (
+                    $validated['recommendation']
+                        === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                    && $summary['adminAdjustmentOverrideRequired']
+                    && ! $adminOverrideConfirmed
+                ) {
+                    throw ValidationException::withMessages([
+                        'confirm_admin_adjustment_override' =>
+                            'Please acknowledge the special Administrator-hours approval before completing the Student\'s OJT.',
+                    ]);
+                }
+
                 /*
                 |--------------------------------------------------------------------------
                 | Create Final Evaluation
@@ -296,6 +447,29 @@ class EvaluationController extends Controller
                     'evaluated_at' =>
                         now(),
                 ]);
+
+                /*
+                |--------------------------------------------------------------------------
+                | Supervisor Approval And Formal OJT Completion
+                |--------------------------------------------------------------------------
+                |
+                | A Recommended evaluation is the Supervisor's final approval.
+                | Recheck all completion requirements after saving it, then
+                | complete the assignment in this same locked transaction.
+                | Needs Improvement leaves the assignment Active.
+                |
+                */
+
+                if (
+                    $validated['recommendation']
+                    === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                ) {
+                    $this->completeAfterRecommendation(
+                        $lockedAssignment,
+                        $supervisor,
+                        $completionService
+                    );
+                }
             }
         );
 
@@ -306,7 +480,10 @@ class EvaluationController extends Controller
             )
             ->with(
                 'success',
-                'Final Supervisor Evaluation submitted successfully.'
+                $validated['recommendation']
+                    === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                    ? 'Final Evaluation approved. The Student\'s OJT Assignment is now Completed.'
+                    : 'Final Evaluation submitted. The OJT Assignment remains Active for improvement.'
             );
     }
 
@@ -333,11 +510,15 @@ class EvaluationController extends Controller
                 $request
             );
 
+        $adminOverrideConfirmed =
+            $request->boolean('confirm_admin_adjustment_override');
+
         DB::transaction(
             function () use (
                 $assignment,
                 $supervisor,
                 $validated,
+                $adminOverrideConfirmed,
                 $completionService
             ): void {
                 $lockedAssignment =
@@ -386,6 +567,18 @@ class EvaluationController extends Controller
                                     'evaluationBlockers'
                                 ]
                             ),
+                    ]);
+                }
+
+                if (
+                    $validated['recommendation']
+                        === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                    && $summary['adminAdjustmentOverrideRequired']
+                    && ! $adminOverrideConfirmed
+                ) {
+                    throw ValidationException::withMessages([
+                        'confirm_admin_adjustment_override' =>
+                            'Please acknowledge the special Administrator-hours approval before completing the Student\'s OJT.',
                     ]);
                 }
 
@@ -459,6 +652,19 @@ class EvaluationController extends Controller
                     'evaluated_at' =>
                         now(),
                 ]);
+
+                // A revised recommendation can approve and complete an
+                // Active assignment after all official requirements pass.
+                if (
+                    $validated['recommendation']
+                    === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                ) {
+                    $this->completeAfterRecommendation(
+                        $lockedAssignment,
+                        $supervisor,
+                        $completionService
+                    );
+                }
             }
         );
 
@@ -469,7 +675,10 @@ class EvaluationController extends Controller
             )
             ->with(
                 'success',
-                'Final Supervisor Evaluation updated successfully.'
+                $validated['recommendation']
+                    === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+                    ? 'Final Evaluation approved and the Student\'s OJT Assignment marked Completed.'
+                    : 'Final Evaluation updated. The OJT Assignment remains Active for improvement.'
             );
     }
 
@@ -479,7 +688,7 @@ class EvaluationController extends Controller
     private function validateEvaluation(
         Request $request
     ): array {
-        return $request->validate([
+        $validated = $request->validate([
             'attendance_reliability' => [
                 'required',
                 'integer',
@@ -543,6 +752,77 @@ class EvaluationController extends Controller
                     SupervisorEvaluation::RECOMMENDATION_NEEDS_IMPROVEMENT,
                 ]),
             ],
+        ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Explicit Consent For Formal Completion
+        |--------------------------------------------------------------------------
+        |
+        | Recommended is a consequential action: after the final eligibility
+        | check it immediately completes the OJT Assignment and locks the
+        | Final Evaluation. A Needs Improvement evaluation does not.
+        |
+        */
+
+        if (
+            $validated['recommendation']
+                === SupervisorEvaluation::RECOMMENDATION_RECOMMENDED
+            && ! $request->boolean('confirm_completion')
+        ) {
+            throw ValidationException::withMessages([
+                'confirm_completion' =>
+                    'Please confirm that you approve the Final Evaluation and understand that this will formally complete the Student\'s OJT Assignment.',
+            ]);
+        }
+
+        return $validated;
+    }
+
+    /**
+     * Formally complete an assignment after the assigned Supervisor approves
+     * its Final Evaluation. Call only inside the assignment row-lock transaction.
+     */
+    private function completeAfterRecommendation(
+        OjtAssignment $assignment,
+        User $supervisor,
+        OjtAssignmentCompletionService $completionService
+    ): void {
+        if (
+            $assignment->status !== OjtAssignment::STATUS_ACTIVE
+            || (int) $assignment->supervisor_id !== (int) $supervisor->id
+        ) {
+            throw ValidationException::withMessages([
+                'evaluation' =>
+                    'Only the assigned Supervisor can complete an Active OJT Assignment.',
+            ]);
+        }
+
+        $completionSummary = $completionService->summary($assignment);
+
+        if (! $completionSummary['eligible']) {
+            throw ValidationException::withMessages([
+                'evaluation' => implode(
+                    ' ',
+                    $completionSummary['blockers']
+                ),
+            ]);
+        }
+
+        $completionRemarks =
+            $completionSummary['adminAdjustmentOverrideRequired']
+                ? sprintf(
+                    'Supervisor special approval: Administrator adjustments of %s cover required hours; %d in-progress attendance record(s) were not credited by this approval. Exception confirmed.',
+                    $completionSummary['adjustmentHoursLabel'],
+                    $completionSummary['inProgressAttendanceWaived']
+                )
+                : 'Completed after the assigned Supervisor approved and recommended the Final Evaluation.';
+
+        $assignment->update([
+            'status' => OjtAssignment::STATUS_COMPLETED,
+            'completed_by' => $supervisor->id,
+            'completed_at' => now(),
+            'completion_remarks' => $completionRemarks,
         ]);
     }
 

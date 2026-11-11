@@ -327,6 +327,7 @@
 
     .evaluation-hero-summary-footer {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
 
@@ -652,6 +653,48 @@
             220px;
 
         gap: 13px;
+    }
+
+    .evaluation-filter-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 14px;
+    }
+
+    .evaluation-filter-actions button {
+        cursor: pointer;
+        font-family: inherit;
+    }
+
+    .evaluation-pagination {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 14px;
+        padding: 22px;
+        border-top: 1px solid var(--ev-border-soft);
+        color: var(--ev-body);
+        font-size: 14px;
+    }
+
+    .evaluation-pagination-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .evaluation-pagination-disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .evaluation-pagination-current {
+        color: var(--ev-navy);
+        font-weight: 850;
     }
 
 
@@ -994,6 +1037,20 @@
             #8B5CF6;
     }
 
+    .evaluation-status-ojt-completed {
+        background:
+            var(--ev-green-soft);
+
+        color:
+            var(--ev-green);
+    }
+
+
+    .evaluation-status-ojt-completed::before {
+        background:
+            var(--ev-green);
+    }
+
 
     .evaluation-status-needed {
         background:
@@ -1179,7 +1236,22 @@
         font-size: 24px;
         font-weight: 900;
 
-        white-space: nowrap;
+        text-align: right;
+    }
+
+    .evaluation-progress-breakdown {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px 16px;
+        margin: 0 0 15px;
+        color: var(--ev-body);
+        font-size: 13px;
+        font-weight: 650;
+    }
+
+    .evaluation-progress-breakdown strong {
+        color: var(--ev-text);
+        font-weight: 850;
     }
 
 
@@ -2060,135 +2132,15 @@
 
     /*
     |--------------------------------------------------------------------------
-    | Supervisor
+    | Paginated, Supervisor-Scoped Records From EvaluationController
     |--------------------------------------------------------------------------
+    |
+    | Global statistics are calculated separately in the controller.
+    | Only the current page's models and relationships are loaded here.
+    |
     */
 
-    $supervisor =
-        auth()->user();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Supervised Assignments
-    |--------------------------------------------------------------------------
-    */
-
-    $supervisedAssignments =
-        $supervisor
-            ? $supervisor
-                ->supervisedAssignments()
-                ->with([
-                    'studentProfile.user',
-                    'company',
-                    'attendanceRecords',
-                    'dailyWorkLogs',
-                    'finalEvaluation',
-                ])
-                ->latest('start_date')
-                ->get()
-            : collect();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Assignment Groups
-    |--------------------------------------------------------------------------
-    */
-
-    $activeAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    strtolower(
-                        (string) $assignment->status
-                    ) === 'active'
-            )
-            ->values();
-
-
-    $completedAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    strtolower(
-                        (string) $assignment->status
-                    ) === 'completed'
-            )
-            ->values();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Evaluation Groups
-    |--------------------------------------------------------------------------
-    */
-
-    $evaluatedAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    $assignment->finalEvaluation
-                    !== null
-            )
-            ->values();
-
-
-    $notEvaluatedAssignments =
-        $supervisedAssignments
-            ->filter(
-                fn ($assignment) =>
-                    $assignment->finalEvaluation
-                    === null
-            )
-            ->values();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Recommendations
-    |--------------------------------------------------------------------------
-    */
-
-    $recommendedAssignments =
-        $evaluatedAssignments
-            ->filter(
-                function ($assignment) {
-
-                    return strtolower(
-                        (string)
-                        $assignment
-                            ->finalEvaluation
-                            ?->recommendation
-                    ) === 'recommended';
-
-                }
-            )
-            ->values();
-
-
-    $needsImprovementAssignments =
-        $evaluatedAssignments
-            ->filter(
-                function ($assignment) {
-
-                    return in_array(
-                        strtolower(
-                            (string)
-                            $assignment
-                                ->finalEvaluation
-                                ?->recommendation
-                        ),
-                        [
-                            'needs_improvement',
-                            'needs improvement',
-                        ],
-                        true
-                    );
-
-                }
-            )
-            ->values();
+    $supervisedAssignments = $assignments->getCollection();
 
 
     /*
@@ -2748,6 +2700,13 @@
 
     $createRouteCandidates = [
 
+        // The current controller uses show() for the new-evaluation form.
+        'supervisor.evaluations.show',
+
+        'supervisor.final-evaluations.show',
+
+        'supervisor.evaluation.show',
+
         'supervisor.evaluations.create',
 
         'supervisor.final-evaluations.create',
@@ -2769,6 +2728,13 @@
 
 
     $editRouteCandidates = [
+
+        // An Active evaluation can also be edited on the show() page.
+        'supervisor.evaluations.show',
+
+        'supervisor.final-evaluations.show',
+
+        'supervisor.evaluation.show',
 
         'supervisor.evaluations.edit',
 
@@ -2838,15 +2804,15 @@
 
                 <span class="evaluation-hero-summary-value">
 
-                    {{ $notEvaluatedAssignments->count() }}
+                    {{ $statistics['awaitingEvaluationCount'] }}
 
                 </span>
 
 
                 <span class="evaluation-hero-summary-description">
 
-                    supervised placement{{ $notEvaluatedAssignments->count() === 1 ? '' : 's' }}
-                    currently without a final evaluation.
+                    active placement{{ $statistics['awaitingEvaluationCount'] === 1 ? '' : 's' }}
+                    awaiting a final evaluation.
 
                 </span>
 
@@ -2856,7 +2822,7 @@
 
                     <span>
 
-                        {{ $evaluatedAssignments->count() }}
+                        {{ $statistics['submittedEvaluationCount'] }}
                         submitted
 
                     </span>
@@ -2864,7 +2830,15 @@
 
                     <span>
 
-                        {{ $supervisedAssignments->count() }}
+                        {{ $statistics['completedAssignmentCount'] }}
+                        OJT completed
+
+                    </span>
+
+
+                    <span>
+
+                        {{ $statistics['assignmentCount'] }}
                         total
 
                     </span>
@@ -2906,7 +2880,8 @@
 
                 Before submitting an evaluation,
                 review the Student's validated attendance,
-                rendered hours, Daily Work Logs, workplace
+                official credited hours (including approved
+                hour adjustments), Daily Work Logs, workplace
                 performance, and overall progress.
                 Evaluation records become an important
                 part of the Student's final OJT record.
@@ -2942,7 +2917,7 @@
 
             <span class="evaluation-summary-value">
 
-                {{ $supervisedAssignments->count() }}
+                {{ $statistics['assignmentCount'] }}
 
             </span>
 
@@ -2973,7 +2948,7 @@
 
             <span class="evaluation-summary-value">
 
-                {{ $evaluatedAssignments->count() }}
+                {{ $statistics['submittedEvaluationCount'] }}
 
             </span>
 
@@ -3004,7 +2979,7 @@
 
             <span class="evaluation-summary-value">
 
-                {{ $recommendedAssignments->count() }}
+                {{ $statistics['recommendedEvaluationCount'] }}
 
             </span>
 
@@ -3035,14 +3010,14 @@
 
             <span class="evaluation-summary-value">
 
-                {{ $notEvaluatedAssignments->count() }}
+                {{ $statistics['awaitingEvaluationCount'] }}
 
             </span>
 
 
             <span class="evaluation-summary-note">
 
-                Placements without a
+                Active placements without a
                 final Supervisor evaluation.
 
             </span>
@@ -3058,7 +3033,7 @@
          FILTER
          ================================================================== --}}
 
-    @if ($supervisedAssignments->isNotEmpty())
+    @if ($statistics['assignmentCount'] > 0)
 
 
         <section class="evaluation-filter">
@@ -3077,9 +3052,9 @@
 
                     <span class="evaluation-filter-description">
 
-                        Search by Student,
-                        Student number, company,
-                        recommendation, or evaluation status.
+                        Search all supervised placements by Student,
+                        Student number, company, recommendation,
+                        or assignment status.
 
                     </span>
 
@@ -3092,8 +3067,8 @@
                     id="evaluation-visible-count"
                 >
 
-                    {{ $supervisedAssignments->count() }}
-                    records
+                    {{ $assignments->total() }}
+                    matching record{{ $assignments->total() === 1 ? '' : 's' }}
 
                 </span>
 
@@ -3101,20 +3076,30 @@
             </div>
 
 
-            <div class="evaluation-filter-grid">
+            <form
+                action="{{ route('supervisor.evaluations.index') }}"
+                method="GET"
+                role="search"
+            >
+
+                <div class="evaluation-filter-grid">
 
 
                 <input
                     type="search"
                     id="evaluation-search"
+                    name="search"
                     class="evaluation-search"
                     placeholder="Search Student, company, recommendation..."
+                    value="{{ $search }}"
+                    maxlength="100"
                     autocomplete="off"
                 >
 
 
                 <select
                     id="evaluation-status-filter"
+                    name="status"
                     class="evaluation-filter-select"
                 >
 
@@ -3123,30 +3108,56 @@
                     </option>
 
 
-                    <option value="submitted">
+                    <option value="submitted" @selected($statusFilter === 'submitted')>
                         Submitted
                     </option>
 
 
-                    <option value="pending">
+                    <option value="pending" @selected($statusFilter === 'pending')>
                         Awaiting Evaluation
                     </option>
 
 
-                    <option value="recommended">
+                    <option value="recommended" @selected($statusFilter === 'recommended')>
                         Recommended
                     </option>
 
 
-                    <option value="needs_improvement">
+                    <option value="needs_improvement" @selected($statusFilter === 'needs_improvement')>
                         Needs Improvement
+                    </option>
+
+                    <option value="completed" @selected($statusFilter === 'completed')>
+                        OJT Completed
+                    </option>
+
+                    <option value="active" @selected($statusFilter === 'active')>
+                        Active OJT
                     </option>
 
 
                 </select>
 
+                </div>
 
-            </div>
+                <div class="evaluation-filter-actions">
+
+                    <button type="submit" class="evaluation-action evaluation-action-primary">
+                        Apply Filters
+                    </button>
+
+                    @if ($search !== '' || $statusFilter !== '')
+                        <a
+                            href="{{ route('supervisor.evaluations.index') }}"
+                            class="evaluation-action"
+                        >
+                            Clear Filters
+                        </a>
+                    @endif
+
+                </div>
+
+            </form>
 
 
         </section>
@@ -3293,6 +3304,15 @@
                                             ) === 'pending'
                                     );
 
+                            $inProgressAttendance =
+                                $attendanceRecords
+                                    ->filter(
+                                        fn ($record) =>
+                                            strtolower(
+                                                (string) $record->status
+                                            ) === 'in_progress'
+                                    );
+
 
                             $rejectedAttendance =
                                 $attendanceRecords
@@ -3371,8 +3391,38 @@
                                     );
 
 
-                            $validatedHours =
-                                $validatedMinutes / 60;
+                            $adjustmentMinutes =
+                                (int) collect(
+                                    $assignment->hourAdjustments ?? []
+                                )->sum('minutes_delta');
+
+
+                            $creditedMinutes =
+                                max(
+                                    0,
+                                    $validatedMinutes + $adjustmentMinutes
+                                );
+
+
+                            $formatMinutes =
+                                fn (int $minutes) => sprintf(
+                                    '%dh %02dm',
+                                    intdiv(max(0, $minutes), 60),
+                                    max(0, $minutes) % 60
+                                );
+
+
+                            $validatedHoursLabel =
+                                $formatMinutes($validatedMinutes);
+
+
+                            $creditedHoursLabel =
+                                $formatMinutes($creditedMinutes);
+
+
+                            $adjustmentHoursLabel =
+                                ($adjustmentMinutes > 0 ? '+' : ($adjustmentMinutes < 0 ? '-' : ''))
+                                . $formatMinutes(abs($adjustmentMinutes));
 
 
                             $requiredHours =
@@ -3389,13 +3439,44 @@
                                 );
 
 
+                            $adminAdjustmentsCoverRequiredHours =
+                                $requiredMinutes > 0
+                                && $adjustmentMinutes >= $requiredMinutes;
+
+
+                            $inProgressAttendanceWaived =
+                                $adminAdjustmentsCoverRequiredHours
+                                    ? $inProgressAttendance->count()
+                                    : 0;
+
+
+                            $adminAdjustmentOverrideRequired =
+                                $adminAdjustmentsCoverRequiredHours
+                                && (
+                                    $inProgressAttendance->isNotEmpty()
+                                    || $validatedAttendance->isEmpty()
+                                );
+
+
+                            $requiredHoursLabel =
+                                $formatMinutes($requiredMinutes);
+
+
+                            $remainingMinutes =
+                                max(0, $requiredMinutes - $creditedMinutes);
+
+
+                            $remainingHoursLabel =
+                                $formatMinutes($remainingMinutes);
+
+
                             $progress =
                                 $requiredMinutes > 0
                                     ? min(
                                         100,
                                         (int) round(
                                             (
-                                                $validatedMinutes
+                                                $creditedMinutes
                                                 /
                                                 $requiredMinutes
                                             )
@@ -3486,7 +3567,35 @@
                             $hasPendingRecords =
                                 $pendingAttendance->isNotEmpty()
                                 ||
+                                (
+                                    $inProgressAttendance->isNotEmpty()
+                                    && ! $adminAdjustmentsCoverRequiredHours
+                                )
+                                ||
                                 $pendingWorkLogs->isNotEmpty();
+
+
+                            $validatedAttendanceMissingWorkLogs =
+                                $validatedAttendance
+                                    ->filter(
+                                        fn ($record) =>
+                                            ! $validatedWorkLogs->contains(
+                                                fn ($log) =>
+                                                    (int) $log->attendance_record_id
+                                                    === (int) $record->id
+                                            )
+                                    )
+                                    ->count();
+
+
+                            $evaluationReady =
+                                $assignmentStatus === 'active'
+                                &&
+                                $creditedMinutes >= $requiredMinutes
+                                &&
+                                ! $hasPendingRecords
+                                &&
+                                $validatedAttendanceMissingWorkLogs === 0;
 
 
                             /*
@@ -3496,7 +3605,7 @@
                             */
 
                             $createRoute =
-                                ! $evaluation
+                                ! $evaluation && $assignmentStatus === 'active'
                                     ? $buildEvaluationRoute(
                                         $createRouteCandidates,
                                         $assignment
@@ -3533,7 +3642,11 @@
                             $evaluationStatus =
                                 $evaluation
                                     ? 'submitted'
-                                    : 'pending';
+                                    : (
+                                        $assignmentStatus === 'active'
+                                            ? 'pending'
+                                            : 'unavailable'
+                                    );
 
 
                             $recommendationSearch =
@@ -3554,6 +3667,7 @@
                                             $assignmentStatus,
                                             $evaluationStatus,
                                             $recommendationSearch,
+                                            $creditedHoursLabel,
                                         ]
                                     )
                                 );
@@ -3566,6 +3680,7 @@
                             data-evaluation-card
                             data-search="{{ $searchText }}"
                             data-status="{{ $evaluationStatus }}"
+                            data-assignment-status="{{ $assignmentStatus }}"
                             data-recommendation="{{ $recommendationSearch }}"
                         >
 
@@ -3626,7 +3741,20 @@
                                 </div>
 
 
-                                @if ($evaluation)
+                                @if ($assignmentStatus === 'completed')
+
+
+                                    <span
+                                        class="
+                                            evaluation-status
+                                            evaluation-status-ojt-completed
+                                        "
+                                    >
+                                        OJT Completed
+                                    </span>
+
+
+                                @elseif ($evaluation)
 
 
                                     <span
@@ -3813,9 +3941,8 @@
 
                                             <span class="evaluation-progress-description">
 
-                                                Validated attendance
-                                                compared with the required
-                                                OJT hours.
+                                                Official credited hours compared
+                                                with the required OJT hours.
 
                                             </span>
 
@@ -3825,22 +3952,41 @@
 
                                         <span class="evaluation-progress-value">
 
-                                            {{ number_format(
-                                                $validatedHours,
-                                                1
-                                            ) }}
+                                            {{ $creditedHoursLabel }}
 
                                             /
 
-                                            {{ number_format(
-                                                $requiredHours,
-                                                1
-                                            ) }}
-
-                                            hrs
+                                            {{ $requiredHoursLabel }}
 
                                         </span>
 
+
+                                    </div>
+
+
+                                    <div class="evaluation-progress-breakdown">
+
+                                        <span>
+                                            Validated attendance:
+                                            <strong>{{ $validatedHoursLabel }}</strong>
+                                        </span>
+
+                                        <span>
+                                            Admin adjustments:
+                                            <strong>{{ $adjustmentHoursLabel }}</strong>
+                                        </span>
+
+                                        <span>
+                                            Credited total:
+                                            <strong>{{ $creditedHoursLabel }}</strong>
+                                        </span>
+
+                                        @if ($remainingMinutes > 0)
+                                            <span>
+                                                Remaining:
+                                                <strong>{{ $remainingHoursLabel }}</strong>
+                                            </span>
+                                        @endif
 
                                     </div>
 
@@ -3885,7 +4031,7 @@
 
 
                                             <span class="evaluation-progress-stat-label">
-                                                Validated Days
+                                                Validated Records
                                             </span>
 
 
@@ -4241,6 +4387,47 @@
                                     </section>
 
 
+                                    @if ($assignmentStatus === 'completed')
+
+                                        <section class="evaluation-readiness evaluation-readiness-complete">
+                                            <span class="evaluation-readiness-title">
+                                                OJT officially completed
+                                            </span>
+                                            <div class="evaluation-readiness-description">
+                                                This assignment is officially marked Completed.
+                                                Its final evaluation is recorded above.
+                                                @if ($assignment->completed_at)
+                                                    Completion date:
+                                                    <strong>{{ $formatDateTime($assignment->completed_at) }}</strong>.
+                                                @endif
+                                                @if (filled($assignment->completion_remarks))
+                                                    <div style="margin-top: 8px;">
+                                                        <strong>Completion remarks:</strong>
+                                                        {{ $assignment->completion_remarks }}
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        </section>
+
+                                    @elseif (
+                                        strtolower((string) $recommendation) === 'recommended'
+                                        && $assignmentStatus === 'active'
+                                    )
+
+                                        <section class="evaluation-readiness evaluation-readiness-warning">
+                                            <span class="evaluation-readiness-title">
+                                                Recommended — OJT completion not yet recorded
+                                            </span>
+                                            <div class="evaluation-readiness-description">
+                                                This evaluation recommends completion, but the assignment
+                                                remains Active. Review the remaining completion requirements
+                                                and update the evaluation when eligible.
+                                            </div>
+                                        </section>
+
+                                    @endif
+
+
                                     {{-- ==========================================
                                          COMPLETED EVALUATION ACTIONS
                                          ========================================== --}}
@@ -4318,7 +4505,22 @@
                                 @else
 
 
-                                    @if ($hasPendingRecords)
+                                    @if ($assignmentStatus === 'completed')
+
+
+                                        <section class="evaluation-readiness evaluation-readiness-warning">
+                                            <span class="evaluation-readiness-title">
+                                                Completed placement without an evaluation
+                                            </span>
+                                            <div class="evaluation-readiness-description">
+                                                This assignment is already marked Completed, but no
+                                                final Supervisor evaluation is attached to its record.
+                                                Please contact an Administrator to review this historical inconsistency.
+                                            </div>
+                                        </section>
+
+
+                                    @elseif ($hasPendingRecords)
 
 
                                         <section
@@ -4346,7 +4548,14 @@
 
                                                 </strong>
 
-                                                and
+                                                ,
+
+                                                <strong>
+                                                    {{ $adminAdjustmentsCoverRequiredHours ? 0 : $inProgressAttendance->count() }}
+                                                    blocking attendance sessions in progress
+                                                </strong>
+
+                                                , and
 
                                                 <strong>
 
@@ -4360,46 +4569,70 @@
                                                 finalizing the Student's overall
                                                 performance assessment.
 
+                                                @if ($inProgressAttendanceWaived > 0)
+                                                    <div style="margin-top: 8px;">
+                                                        The {{ $inProgressAttendanceWaived }} unfinished attendance
+                                                        session{{ $inProgressAttendanceWaived === 1 ? '' : 's' }}
+                                                        can be acknowledged under special Administrator-hours approval,
+                                                        but the other pending records above must still be resolved.
+                                                    </div>
+                                                @endif
+
                                             </div>
 
 
                                         </section>
 
 
-                                    @elseif (
-                                        $assignmentStatus === 'completed'
-                                    )
+                                    @elseif ($assignmentStatus === 'active' && $validatedAttendanceMissingWorkLogs > 0)
 
-
-                                        <section
-                                            class="
-                                                evaluation-readiness
-                                                evaluation-readiness-complete
-                                            "
-                                        >
-
-
+                                        <section class="evaluation-readiness evaluation-readiness-warning">
                                             <span class="evaluation-readiness-title">
-                                                Completed placement without an evaluation
+                                                Validated work logs are still required
                                             </span>
-
-
                                             <div class="evaluation-readiness-description">
-
-                                                This assignment is already
-                                                marked as completed, but no
-                                                final evaluation is currently
-                                                attached to the displayed record.
-
+                                                {{ $validatedAttendanceMissingWorkLogs }} validated attendance
+                                                record{{ $validatedAttendanceMissingWorkLogs === 1 ? '' : 's' }}
+                                                still lack a validated Daily Work Log.
+                                                Review them before final evaluation.
                                             </div>
-
-
                                         </section>
 
+                                    @elseif ($assignmentStatus === 'active' && $remainingMinutes > 0)
 
-                                    @elseif (
-                                        $assignmentStatus === 'active'
-                                    )
+                                        <section class="evaluation-readiness evaluation-readiness-warning">
+                                            <span class="evaluation-readiness-title">
+                                                Required credited OJT hours not yet reached
+                                            </span>
+                                            <div class="evaluation-readiness-description">
+                                                The student still needs <strong>{{ $remainingHoursLabel }}</strong>
+                                                of credited OJT time before final evaluation can be completed.
+                                            </div>
+                                        </section>
+
+                                    @elseif ($evaluationReady && $adminAdjustmentOverrideRequired)
+
+                                        <section class="evaluation-readiness evaluation-readiness-warning">
+                                            <span class="evaluation-readiness-title">
+                                                Ready for special Supervisor approval
+                                            </span>
+                                            <div class="evaluation-readiness-description">
+                                                Administrator adjustments of <strong>{{ $adjustmentHoursLabel }}</strong>
+                                                cover all required OJT hours.
+                                                @if ($inProgressAttendanceWaived > 0)
+                                                    The <strong>{{ $inProgressAttendanceWaived }}</strong>
+                                                    attendance session{{ $inProgressAttendanceWaived === 1 ? '' : 's' }}
+                                                    still In Progress are not credited by this approval.
+                                                @else
+                                                    No validated attendance hours are required in
+                                                    this Administrator-hours-only scenario.
+                                                @endif
+                                                The Supervisor can evaluate and recommend completion after
+                                                acknowledging this exception on the evaluation form.
+                                            </div>
+                                        </section>
+
+                                    @elseif ($evaluationReady)
 
 
                                         <section
@@ -4411,19 +4644,15 @@
 
 
                                             <span class="evaluation-readiness-title">
-                                                Final evaluation has not been submitted
+                                                Ready for final evaluation
                                             </span>
 
 
                                             <div class="evaluation-readiness-description">
 
-                                                You can review this Student's
-                                                OJT progress and continue to the
-                                                final evaluation workflow when
-                                                appropriate. The Laravel
-                                                controller remains responsible
-                                                for enforcing the actual
-                                                evaluation eligibility rules.
+                                                The required credited hours have been reached,
+                                                and attendance and work-log requirements are clear.
+                                                You may now complete the Supervisor's final evaluation.
 
                                             </div>
 
@@ -4494,7 +4723,13 @@
                                                     evaluation-action-primary
                                                 "
                                             >
-                                                Start Final Evaluation
+                                                {{ ! $evaluationReady
+                                                    ? 'Review Evaluation Requirements'
+                                                    : (
+                                                        $adminAdjustmentOverrideRequired
+                                                            ? 'Evaluate With Special Approval'
+                                                            : 'Start Final Evaluation'
+                                                    ) }}
                                             </a>
 
 
@@ -4568,7 +4803,7 @@
                                     </div>
 
 
-                                    @if (! $createRoute)
+                                    @if (! $createRoute && $assignmentStatus === 'active')
 
 
                                         <div class="evaluation-info-note">
@@ -4603,16 +4838,45 @@
 
                 </div>
 
+                <nav class="evaluation-pagination" aria-label="Evaluation pages">
 
-                <div
-                    class="evaluation-filter-empty"
-                    id="evaluation-filter-empty"
-                >
+                    <span>
+                        Showing {{ $assignments->firstItem() }}–{{ $assignments->lastItem() }}
+                        of {{ $assignments->total() }} matching placements
+                    </span>
 
-                    No Student evaluations match
-                    your current search or filter.
+                    @if ($assignments->hasPages())
+                        <div class="evaluation-pagination-actions">
 
-                </div>
+                            @if ($assignments->onFirstPage())
+                                <span class="evaluation-action evaluation-pagination-disabled">
+                                    Previous
+                                </span>
+                            @else
+                                <a class="evaluation-action" href="{{ $assignments->previousPageUrl() }}">
+                                    Previous
+                                </a>
+                            @endif
+
+                            <span class="evaluation-pagination-current">
+                                Page {{ $assignments->currentPage() }}
+                                of {{ $assignments->lastPage() }}
+                            </span>
+
+                            @if ($assignments->hasMorePages())
+                                <a class="evaluation-action" href="{{ $assignments->nextPageUrl() }}">
+                                    Next
+                                </a>
+                            @else
+                                <span class="evaluation-action evaluation-pagination-disabled">
+                                    Next
+                                </span>
+                            @endif
+
+                        </div>
+                    @endif
+
+                </nav>
 
 
             @else
@@ -4627,17 +4891,22 @@
 
 
                     <h3>
-                        No Students Available for Evaluation
+                        {{ $search !== '' || $statusFilter !== ''
+                            ? 'No Evaluations Match Your Filters'
+                            : 'No Students Available for Evaluation' }}
                     </h3>
 
 
                     <p>
 
-                        OJT Assignments connected to your
-                        Supervisor account will appear here
-                        together with Student progress,
-                        validated attendance, Daily Work Logs,
-                        and final evaluation information.
+                        @if ($search !== '' || $statusFilter !== '')
+                            No supervised assignments match this search and filter.
+                            Try different terms or select Clear Filters above.
+                        @else
+                            OJT Assignments connected to your Supervisor account
+                            will appear here with Student progress, credited hours,
+                            Daily Work Logs, and final evaluations.
+                        @endif
 
                     </p>
 
@@ -4660,206 +4929,3 @@
 @endsection
 
 
-@push('scripts')
-
-<script>
-
-    document.addEventListener(
-        'DOMContentLoaded',
-        function () {
-
-            /* ============================================================
-               SEARCH + FILTER
-               ============================================================ */
-
-            const searchInput =
-                document.getElementById(
-                    'evaluation-search'
-                );
-
-
-            const statusFilter =
-                document.getElementById(
-                    'evaluation-status-filter'
-                );
-
-
-            const cards =
-                Array.from(
-                    document.querySelectorAll(
-                        '[data-evaluation-card]'
-                    )
-                );
-
-
-            const visibleCount =
-                document.getElementById(
-                    'evaluation-visible-count'
-                );
-
-
-            const emptyMessage =
-                document.getElementById(
-                    'evaluation-filter-empty'
-                );
-
-
-            const applyFilters =
-                function () {
-
-                    if (! cards.length) {
-                        return;
-                    }
-
-
-                    const search =
-                        searchInput
-                            ? searchInput
-                                .value
-                                .trim()
-                                .toLowerCase()
-                            : '';
-
-
-                    const filter =
-                        statusFilter
-                            ? statusFilter
-                                .value
-                                .trim()
-                                .toLowerCase()
-                            : '';
-
-
-                    let count = 0;
-
-
-                    cards.forEach(
-                        function (card) {
-
-                            const searchable =
-                                (
-                                    card.dataset.search
-                                    || ''
-                                )
-                                    .toLowerCase();
-
-
-                            const status =
-                                (
-                                    card.dataset.status
-                                    || ''
-                                )
-                                    .toLowerCase();
-
-
-                            const recommendation =
-                                (
-                                    card.dataset.recommendation
-                                    || ''
-                                )
-                                    .toLowerCase();
-
-
-                            const matchesSearch =
-                                ! search
-                                ||
-                                searchable.includes(
-                                    search
-                                );
-
-
-                            let matchesFilter = true;
-
-
-                            if (filter) {
-
-                                if (
-                                    filter === 'submitted'
-                                    ||
-                                    filter === 'pending'
-                                ) {
-
-                                    matchesFilter =
-                                        status === filter;
-
-                                } else {
-
-                                    matchesFilter =
-                                        recommendation === filter;
-
-                                }
-
-                            }
-
-
-                            const visible =
-                                matchesSearch
-                                &&
-                                matchesFilter;
-
-
-                            card.style.display =
-                                visible
-                                    ? ''
-                                    : 'none';
-
-
-                            if (visible) {
-                                count++;
-                            }
-
-                        }
-                    );
-
-
-                    if (visibleCount) {
-
-                        visibleCount.textContent =
-                            count
-                            +
-                            (
-                                count === 1
-                                    ? ' record'
-                                    : ' records'
-                            );
-
-                    }
-
-
-                    if (emptyMessage) {
-
-                        emptyMessage.classList.toggle(
-                            'is-visible',
-                            count === 0
-                        );
-
-                    }
-
-                };
-
-
-            if (searchInput) {
-
-                searchInput.addEventListener(
-                    'input',
-                    applyFilters
-                );
-
-            }
-
-
-            if (statusFilter) {
-
-                statusFilter.addEventListener(
-                    'change',
-                    applyFilters
-                );
-
-            }
-
-        }
-    );
-
-</script>
-
-@endpush

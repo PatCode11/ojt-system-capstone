@@ -878,6 +878,39 @@
     }
 
 
+    .report-hour-breakdown {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 16px;
+    }
+
+
+    .report-hour-breakdown-item {
+        padding: 14px 16px;
+        border: 1px solid var(--report-border-soft);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.84);
+    }
+
+
+    .report-hour-breakdown-label {
+        display: block;
+        margin-bottom: 5px;
+        color: var(--report-muted);
+        font-size: 13px;
+        font-weight: 750;
+    }
+
+
+    .report-hour-breakdown-value {
+        display: block;
+        color: var(--report-text);
+        font-size: 19px;
+        font-weight: 900;
+    }
+
+
     .report-progress-stat-grid {
         display: grid;
 
@@ -1966,6 +1999,10 @@
             font-size: 34px;
         }
 
+        .report-hour-breakdown {
+            grid-template-columns: 1fr;
+        }
+
     }
 
 </style>
@@ -2202,6 +2239,52 @@
         $validatedMinutes / 60;
 
 
+    /*
+    |--------------------------------------------------------------------------
+    | Administrator Adjustments and Credited OJT Hours
+    |--------------------------------------------------------------------------
+    |
+    | Validated attendance and administrator adjustments are separate
+    | sources. The credited total includes both, without adding fake
+    | attendance records or changing the Supervisor validation counts.
+    |
+    */
+
+    $adjustmentMinutes =
+        $selectedAssignment
+            ? (int) $selectedAssignment
+                ->hourAdjustments()
+                ->sum('minutes_delta')
+            : 0;
+
+
+    $creditedMinutes =
+        max(
+            0,
+            $validatedMinutes + $adjustmentMinutes
+        );
+
+
+    $creditedHours =
+        $creditedMinutes / 60;
+
+
+    $formatSignedDuration =
+        function (int $minutes): string {
+            $sign = $minutes > 0
+                ? '+' : ($minutes < 0 ? '-' : '');
+
+            $absoluteMinutes = abs($minutes);
+
+            return sprintf(
+                '%s%dh %02dm',
+                $sign,
+                intdiv($absoluteMinutes, 60),
+                $absoluteMinutes % 60
+            );
+        };
+
+
     $requiredHours =
         $selectedAssignment
             ? (float) (
@@ -2222,7 +2305,7 @@
         max(
             0,
             $requiredMinutes
-            - $validatedMinutes
+            - $creditedMinutes
         );
 
 
@@ -2236,7 +2319,7 @@
                 100,
                 (int) round(
                     (
-                        $validatedMinutes
+                        $creditedMinutes
                         /
                         $requiredMinutes
                     )
@@ -2548,7 +2631,7 @@
                 <p class="report-hero-description">
 
                     Review your complete OJT progress,
-                    including validated rendered hours,
+                    including credited rendered hours,
                     attendance, Daily Work Logs,
                     Supervisor evaluation, placement
                     information, and completion status.
@@ -2779,19 +2862,19 @@
 
 
             <div class="report-summary-icon summary-green">
-                VH
+                CH
             </div>
 
 
             <span class="report-summary-label">
-                Validated Hours
+                Credited OJT Hours
             </span>
 
 
             <span class="report-summary-value">
 
                 {{ number_format(
-                    $validatedHours,
+                    $creditedHours,
                     1
                 ) }}
 
@@ -2803,7 +2886,7 @@
 
 
             <span class="report-summary-note">
-                Official Supervisor-validated rendered hours.
+                Validated attendance plus administrator hour adjustments.
             </span>
 
 
@@ -2838,7 +2921,7 @@
 
 
             <span class="report-summary-note">
-                Remaining requirement based on validated time.
+                Remaining requirement after all credited hours.
             </span>
 
 
@@ -2866,7 +2949,7 @@
 
 
             <span class="report-summary-note">
-                Overall validated-hour completion percentage.
+                Overall credited-hour completion percentage.
             </span>
 
 
@@ -2917,7 +3000,7 @@
 
 
                             <p>
-                                Validated hours and record completion
+                                Credited hours and record completion
                             </p>
 
 
@@ -2946,14 +3029,14 @@
 
 
                                     <span class="report-progress-label">
-                                        Official Validated Hours
+                                        Total Credited OJT Hours
                                     </span>
 
 
                                     <div class="report-progress-value">
 
                                         {{ number_format(
-                                            $validatedHours,
+                                            $creditedHours,
                                             1
                                         ) }}
 
@@ -3003,8 +3086,39 @@
                             <div class="report-progress-note">
 
                                 The official OJT progress on this report
-                                counts only attendance records that have
-                                been validated by the assigned Supervisor.
+                                includes Supervisor-validated attendance
+                                and recorded administrator hour adjustments.
+                                Administrator adjustments do not create
+                                attendance records or validated days.
+
+                            </div>
+
+
+                            <div class="report-hour-breakdown">
+
+                                <div class="report-hour-breakdown-item">
+
+                                    <span class="report-hour-breakdown-label">
+                                        Supervisor-Validated Attendance
+                                    </span>
+
+                                    <span class="report-hour-breakdown-value">
+                                        {{ $formatSignedDuration($validatedMinutes) }}
+                                    </span>
+
+                                </div>
+
+                                <div class="report-hour-breakdown-item">
+
+                                    <span class="report-hour-breakdown-label">
+                                        Administrator Hour Adjustments
+                                    </span>
+
+                                    <span class="report-hour-breakdown-value">
+                                        {{ $formatSignedDuration($adjustmentMinutes) }}
+                                    </span>
+
+                                </div>
 
                             </div>
 
@@ -4898,14 +5012,15 @@
                     <div class="report-note">
 
                         <strong>
-                            Validated hours are the official hours.
+                            Credited hours are the official progress total.
                         </strong>
 
                         Attendance can contain calculated rendered
-                        minutes before approval, but only
-                        Supervisor-validated attendance contributes
-                        to the official hour progress displayed
-                        in this report.
+                        minutes before approval. Only Supervisor-validated
+                        attendance is included in the attendance portion
+                        of credited hours. Administrator hour adjustments
+                        also affect credited progress and are kept
+                        separately for auditing.
 
                     </div>
 

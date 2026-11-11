@@ -1246,7 +1246,7 @@
         display: grid;
 
         grid-template-columns:
-            repeat(4, minmax(0, 1fr));
+            repeat(3, minmax(0, 1fr));
 
         gap: 12px;
 
@@ -1976,6 +1976,7 @@
                     'dailyWorkLogs',
                     'finalEvaluation',
                     'completedBy',
+                    'hourAdjustments',
                 ])
                 ->latest('start_date')
                 ->get();
@@ -2030,6 +2031,7 @@
             'dailyWorkLogs',
             'finalEvaluation',
             'completedBy',
+            'hourAdjustments',
         ]);
 
     }
@@ -2079,41 +2081,43 @@
 
     /*
     |--------------------------------------------------------------------------
-    | Total Validated Minutes Across Assignments
+    | Total Credited OJT Hours Across Assignments
     |--------------------------------------------------------------------------
+    |
+    | Credits include supervisor-validated attendance and the administrator's
+    | signed hour adjustments. Attendance records are not changed.
     */
 
-    $totalValidatedMinutes =
-        $allStudentAssignments
+    $totalValidatedMinutes = 0;
+    $totalCreditedMinutes = 0;
+
+    foreach ($allStudentAssignments as $historyItem) {
+        $itemValidatedMinutes = (int) collect(
+            $historyItem->attendanceRecords ?? []
+        )
+            ->filter(
+                fn ($attendance) =>
+                    strtolower((string) $attendance->status) === 'validated'
+            )
             ->sum(
-                function ($item) {
-
-                    return collect(
-                        $item->attendanceRecords
-                        ?? []
-                    )
-                        ->filter(
-                            fn ($attendance) =>
-                                strtolower(
-                                    (string)
-                                    $attendance->status
-                                ) === 'validated'
-                        )
-                        ->sum(
-                            fn ($attendance) =>
-                                (int) (
-                                    $attendance
-                                        ->rendered_minutes
-                                    ?? 0
-                                )
-                        );
-
-                }
+                fn ($attendance) => (int) ($attendance->rendered_minutes ?? 0)
             );
 
+        $itemAdjustmentMinutes = (int) collect(
+            $historyItem->hourAdjustments ?? []
+        )->sum(
+            fn ($adjustment) => (int) ($adjustment->minutes_delta ?? 0)
+        );
 
-    $totalValidatedHours =
-        $totalValidatedMinutes / 60;
+        $totalValidatedMinutes += $itemValidatedMinutes;
+        $totalCreditedMinutes += max(
+            0,
+            $itemValidatedMinutes + $itemAdjustmentMinutes
+        );
+    }
+
+    $totalValidatedHours = $totalValidatedMinutes / 60;
+    $totalCreditedHours = $totalCreditedMinutes / 60;
 
 
     /*
@@ -2334,7 +2338,7 @@
                 <p class="history-hero-description">
 
                     Review your current and previous OJT placements,
-                    companies, Supervisors, validated rendered hours,
+                    companies, Supervisors, credited OJT hours,
                     attendance records, Daily Work Logs, final
                     evaluations, and formal completion information.
 
@@ -2466,14 +2470,14 @@
 
 
             <span class="history-summary-label">
-                Validated OJT Hours
+                Total Credited OJT Hours
             </span>
 
 
             <span class="history-summary-value">
 
                 {{ number_format(
-                    $totalValidatedHours,
+                    $totalCreditedHours,
                     1
                 ) }}
 
@@ -2486,8 +2490,8 @@
 
             <span class="history-summary-note">
 
-                Combined validated attendance
-                hours from your placements.
+                Includes validated attendance and
+                recorded administrator adjustments.
 
             </span>
 
@@ -2732,7 +2736,7 @@
 
                             /*
                             |--------------------------------------------------------------------------
-                            | Validated Hours
+                            | Validated Attendance and Credited Hours
                             |--------------------------------------------------------------------------
                             */
 
@@ -2750,6 +2754,29 @@
 
                             $validatedHours =
                                 $validatedMinutes / 60;
+
+                            $adjustmentMinutes = (int) collect(
+                                $historyAssignment->hourAdjustments ?? []
+                            )->sum(
+                                fn ($adjustment) =>
+                                    (int) ($adjustment->minutes_delta ?? 0)
+                            );
+
+                            $creditedMinutes = max(
+                                0,
+                                $validatedMinutes + $adjustmentMinutes
+                            );
+
+                            $creditedHours = $creditedMinutes / 60;
+
+                            $adjustmentHoursLabel = $adjustmentMinutes === 0
+                                ? '0h 00m'
+                                : sprintf(
+                                    '%s%dh %02dm',
+                                    $adjustmentMinutes > 0 ? '+' : '-',
+                                    intdiv(abs($adjustmentMinutes), 60),
+                                    abs($adjustmentMinutes) % 60
+                                );
 
 
                             $requiredHours =
@@ -2773,7 +2800,7 @@
                                         100,
                                         (int) round(
                                             (
-                                                $validatedMinutes
+                                                $creditedMinutes
                                                 /
                                                 $requiredMinutes
                                             )
@@ -3073,15 +3100,15 @@
 
 
                                                 <span class="assignment-hours-title">
-                                                    Validated OJT Hour Progress
+                                                    Total Credited OJT Hours
                                                 </span>
 
 
                                                 <span class="assignment-hours-description">
 
-                                                    Only Supervisor-validated
-                                                    attendance contributes
-                                                    to this total.
+                                                    Includes supervisor-validated
+                                                    attendance and administrator
+                                                    adjustments.
 
                                                 </span>
 
@@ -3092,7 +3119,7 @@
                                             <div class="assignment-hours-number">
 
                                                 {{ number_format(
-                                                    $validatedHours,
+                                                    $creditedHours,
                                                     1
                                                 ) }}
 
@@ -3127,6 +3154,43 @@
 
 
                                         <div class="assignment-stat-grid">
+
+
+                                            <div class="assignment-stat-item">
+
+
+                                                <span class="assignment-stat-label">
+                                                    Validated Hours
+                                                </span>
+
+
+                                                <span class="assignment-stat-value">
+
+                                                    {{ number_format(
+                                                        $validatedHours,
+                                                        1
+                                                    ) }} hrs
+
+                                                </span>
+
+
+                                            </div>
+
+
+                                            <div class="assignment-stat-item">
+
+
+                                                <span class="assignment-stat-label">
+                                                    Admin Adjustments
+                                                </span>
+
+
+                                                <span class="assignment-stat-value">
+                                                    {{ $adjustmentHoursLabel }}
+                                                </span>
+
+
+                                            </div>
 
 
                                             <div class="assignment-stat-item">

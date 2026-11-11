@@ -74,17 +74,13 @@ class OjtAssignment extends Model
     protected function casts(): array
     {
         return [
-            'required_hours' =>
-                'integer',
+            'required_hours' => 'integer',
 
-            'start_date' =>
-                'date',
+            'start_date' => 'date',
 
-            'end_date' =>
-                'date',
+            'end_date' => 'date',
 
-            'completed_at' =>
-                'immutable_datetime',
+            'completed_at' => 'immutable_datetime',
         ];
     }
 
@@ -122,10 +118,9 @@ class OjtAssignment extends Model
     | Supervisor
     |--------------------------------------------------------------------------
     |
-    | withTrashed() is intentional.
-    |
-    | Historical OJT records must continue to show the Supervisor even
-    | after the Supervisor account is archived.
+    | Historical records must continue to show
+    | the Supervisor even when their account
+    | has been archived.
     |
     */
 
@@ -143,8 +138,8 @@ class OjtAssignment extends Model
     | Completing Administrator
     |--------------------------------------------------------------------------
     |
-    | Historical completion information should remain readable even if
-    | soft-delete support is ever used for that User record.
+    | Preserve historical completion information
+    | even when the Administrator account is archived.
     |
     */
 
@@ -200,6 +195,40 @@ class OjtAssignment extends Model
     {
         return $this->hasOne(
             SupervisorEvaluation::class
+        );
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Administrator Hour Adjustments
+    |--------------------------------------------------------------------------
+    |
+    | Each OJT Assignment can have multiple
+    | administrator-approved hour adjustments.
+    |
+    | These adjustments are stored separately
+    | from the original attendance records.
+    |
+    | Every adjustment records:
+    |
+    | - Administrator who made the adjustment
+    | - Previous credited hours
+    | - Updated credited hours
+    | - Added or deducted minutes
+    | - Reason for the adjustment
+    | - Date and time
+    |
+    | This preserves the adjustment history
+    | and allows administrators to review changes.
+    |
+    */
+
+    public function hourAdjustments(): HasMany
+    {
+        return $this->hasMany(
+            OjtHourAdjustment::class,
+            'ojt_assignment_id'
         );
     }
 }

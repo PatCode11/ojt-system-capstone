@@ -100,6 +100,66 @@ class DashboardController extends Controller
 
         /*
         |--------------------------------------------------------------------------
+        | Official OJT Hour Statistics
+        |--------------------------------------------------------------------------
+        |
+        | Use the same validated attendance and signed Administrator adjustment
+        | sums as the Admin Reports controller. Credited hours are clamped to
+        | zero per assignment before their totals are combined.
+        |
+        */
+
+        $totalValidatedMinutes = 0;
+        $totalAdjustmentMinutes = 0;
+        $totalCreditedMinutes = 0;
+
+        $hourAssignments =
+            OjtAssignment::query()
+                ->select('id')
+                ->withSum(
+                    [
+                        'attendanceRecords as validated_minutes_sum' =>
+                            function ($query): void {
+                                $query->where(
+                                    'attendance_records.status',
+                                    AttendanceRecord::STATUS_VALIDATED
+                                );
+                            },
+                    ],
+                    'rendered_minutes'
+                )
+                ->withSum(
+                    'hourAdjustments as adjustment_minutes_sum',
+                    'minutes_delta'
+                )
+                ->cursor();
+
+        foreach ($hourAssignments as $assignment) {
+            $validatedMinutes =
+                (int) ($assignment->validated_minutes_sum ?? 0);
+
+            $adjustmentMinutes =
+                (int) ($assignment->adjustment_minutes_sum ?? 0);
+
+            $totalValidatedMinutes += $validatedMinutes;
+            $totalAdjustmentMinutes += $adjustmentMinutes;
+            $totalCreditedMinutes += max(
+                0,
+                $validatedMinutes + $adjustmentMinutes
+            );
+        }
+
+        $validatedHoursLabel =
+            $this->formatMinutes($totalValidatedMinutes);
+
+        $adjustmentHoursLabel =
+            $this->formatSignedMinutes($totalAdjustmentMinutes);
+
+        $creditedHoursLabel =
+            $this->formatMinutes($totalCreditedMinutes);
+
+        /*
+        |--------------------------------------------------------------------------
         | Security Monitoring
         |--------------------------------------------------------------------------
         */
@@ -154,10 +214,40 @@ class DashboardController extends Controller
                 'activeAssignments',
                 'pendingAttendance',
                 'pendingWorkLogs',
+                'validatedHoursLabel',
+                'adjustmentHoursLabel',
+                'creditedHoursLabel',
                 'auditEventsLast24Hours',
                 'failedLoginsLast24Hours',
                 'recentSecurityEvents'
             )
         );
+    }
+
+    /**
+     * Format exact OJT minutes without losing partial hours.
+     */
+    private function formatMinutes(int $minutes): string
+    {
+        $minutes = max(0, $minutes);
+
+        return sprintf(
+            '%dh %02dm',
+            intdiv($minutes, 60),
+            $minutes % 60
+        );
+    }
+
+    /**
+     * Preserve the sign for Administrator hour adjustments.
+     */
+    private function formatSignedMinutes(int $minutes): string
+    {
+        if ($minutes === 0) {
+            return $this->formatMinutes(0);
+        }
+
+        return ($minutes > 0 ? '+' : '-')
+            . $this->formatMinutes(abs($minutes));
     }
 }

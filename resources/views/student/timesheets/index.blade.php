@@ -934,6 +934,39 @@
     }
 
 
+    .timesheet-hour-breakdown {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 16px;
+    }
+
+
+    .timesheet-hour-breakdown-item {
+        padding: 15px;
+        border: 1px solid var(--ts-border-soft);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.83);
+    }
+
+
+    .timesheet-hour-breakdown-label {
+        display: block;
+        margin-bottom: 5px;
+        color: var(--ts-muted);
+        font-size: 13px;
+        font-weight: 750;
+    }
+
+
+    .timesheet-hour-breakdown-value {
+        display: block;
+        color: var(--ts-text);
+        font-size: 20px;
+        font-weight: 900;
+    }
+
+
     .timesheet-progress-stat-grid {
         display: grid;
 
@@ -1729,6 +1762,10 @@
             font-size: 34px;
         }
 
+        .timesheet-hour-breakdown {
+            grid-template-columns: 1fr;
+        }
+
     }
 
 </style>
@@ -1997,6 +2034,51 @@
         $validatedMinutes / 60;
 
 
+    /*
+    |--------------------------------------------------------------------------
+    | Administrator Adjustments and Credited OJT Hours
+    |--------------------------------------------------------------------------
+    |
+    | Keep actual attendance records and Supervisor validation separate
+    | from administrator corrections. Both contribute to credited progress.
+    |
+    */
+
+    $adjustmentMinutes =
+        $selectedAssignment
+            ? (int) $selectedAssignment
+                ->hourAdjustments()
+                ->sum('minutes_delta')
+            : 0;
+
+
+    $creditedMinutes =
+        max(
+            0,
+            $validatedMinutes + $adjustmentMinutes
+        );
+
+
+    $creditedHours =
+        $creditedMinutes / 60;
+
+
+    $formatSignedDuration =
+        function (int $minutes): string {
+            $sign = $minutes > 0
+                ? '+' : ($minutes < 0 ? '-' : '');
+
+            $absoluteMinutes = abs($minutes);
+
+            return sprintf(
+                '%s%dh %02dm',
+                $sign,
+                intdiv($absoluteMinutes, 60),
+                $absoluteMinutes % 60
+            );
+        };
+
+
     $recordedMinutes =
         (int) $allAttendanceRecords
             ->sum(
@@ -2022,7 +2104,7 @@
         max(
             0,
             $requiredMinutes
-            - $validatedMinutes
+            - $creditedMinutes
         );
 
 
@@ -2036,7 +2118,7 @@
                 100,
                 (int) round(
                     (
-                        $validatedMinutes
+                        $creditedMinutes
                         /
                         $requiredMinutes
                     ) * 100
@@ -2267,8 +2349,8 @@
                     Review your daily Time In and Time Out,
                     rendered hours, Daily Work Log activities,
                     and Supervisor validation. Validated
-                    attendance contributes to your official
-                    OJT hour progress.
+                    attendance and administrator adjustments
+                    contribute to your credited OJT progress.
 
                 </p>
 
@@ -2508,19 +2590,19 @@
 
 
             <div class="timesheet-summary-icon summary-green">
-                VH
+                CH
             </div>
 
 
             <span class="timesheet-summary-label">
-                Validated Hours
+                Credited OJT Hours
             </span>
 
 
             <span class="timesheet-summary-value">
 
                 {{ number_format(
-                    $validatedHours,
+                    $creditedHours,
                     1
                 ) }}
 
@@ -2533,8 +2615,8 @@
 
             <span class="timesheet-summary-note">
 
-                Official hours approved through
-                Supervisor-validated attendance.
+                Supervisor-validated attendance
+                plus administrator adjustments.
 
             </span>
 
@@ -2602,8 +2684,8 @@
 
             <span class="timesheet-summary-note">
 
-                Based only on validated
-                rendered attendance hours.
+                Based on all credited OJT hours,
+                including administrator adjustments.
 
             </span>
 
@@ -2651,7 +2733,7 @@
 
 
                             <p>
-                                Validated rendered-hour monitoring
+                                Credited rendered-hour monitoring
                             </p>
 
 
@@ -2680,14 +2762,14 @@
 
 
                                     <span class="timesheet-progress-label">
-                                        Official Validated Hours
+                                        Total Credited OJT Hours
                                     </span>
 
 
                                     <div class="timesheet-progress-value">
 
                                         {{ number_format(
-                                            $validatedHours,
+                                            $creditedHours,
                                             1
                                         ) }}
 
@@ -2738,9 +2820,39 @@
 
                                 Attendance may already contain calculated
                                 rendered time before validation, but your
-                                official OJT progress shown above only
-                                credits attendance that has been validated
-                                by your Supervisor.
+                                credited OJT progress includes only
+                                Supervisor-validated attendance and
+                                recorded administrator hour adjustments.
+                                Adjustments do not create attendance records.
+
+                            </div>
+
+
+                            <div class="timesheet-hour-breakdown">
+
+                                <div class="timesheet-hour-breakdown-item">
+
+                                    <span class="timesheet-hour-breakdown-label">
+                                        Supervisor-Validated Attendance
+                                    </span>
+
+                                    <span class="timesheet-hour-breakdown-value">
+                                        {{ $formatSignedDuration($validatedMinutes) }}
+                                    </span>
+
+                                </div>
+
+                                <div class="timesheet-hour-breakdown-item">
+
+                                    <span class="timesheet-hour-breakdown-label">
+                                        Administrator Hour Adjustments
+                                    </span>
+
+                                    <span class="timesheet-hour-breakdown-value">
+                                        {{ $formatSignedDuration($adjustmentMinutes) }}
+                                    </span>
+
+                                </div>
 
                             </div>
 
@@ -3840,9 +3952,9 @@
 
                                 <span class="timesheet-guide-description">
 
-                                    Only validated attendance
-                                    contributes to the official
-                                    rendered-hour progress shown here.
+                                    Validated attendance contributes
+                                    to credited hours. Administrator
+                                    adjustments are recorded separately.
 
                                 </span>
 
@@ -4271,14 +4383,15 @@
                     <div class="timesheet-info-note">
 
                         <strong>
-                            Rendered time and validated time are not always the same.
+                            Recorded attendance and credited hours are not always the same.
                         </strong>
 
                         A completed attendance record may already
                         contain calculated rendered minutes, but
-                        only Supervisor-validated attendance is
-                        credited toward the official progress
-                        displayed on this page.
+                        only Supervisor-validated attendance counts
+                        toward the attendance part of credited hours.
+                        Administrator hour adjustments also count
+                        toward the official OJT progress shown here.
 
                     </div>
 

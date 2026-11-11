@@ -147,32 +147,68 @@ class DashboardController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Total Validated OJT Minutes
+        | OJT Hours Across This Supervisor's Assignments
         |--------------------------------------------------------------------------
+        |
+        | Official credited hours are Supervisor-validated attendance minutes
+        | plus signed Administrator adjustments, floored at zero for each
+        | assignment. Reaching the hour requirement does not itself mark an
+        | assignment completed; the completion service governs that decision.
+        |
         */
 
-        $validatedMinutes = (int) AttendanceRecord::query()
-            ->whereHas(
-                'ojtAssignment',
-                function ($query) use ($supervisor): void {
-                    $query->where(
-                        'supervisor_id',
-                        $supervisor->id
-                    );
-                }
-            )
+        $validatedMinutes = 0;
+        $adjustmentMinutes = 0;
+        $creditedMinutes = 0;
+
+        $hourAssignments = OjtAssignment::query()
+            ->select('id')
             ->where(
-                'status',
-                AttendanceRecord::STATUS_VALIDATED
+                'supervisor_id',
+                $supervisor->id
             )
-            ->sum(
+            ->withSum(
+                [
+                    'attendanceRecords as validated_minutes_sum' =>
+                        function ($query): void {
+                            $query->where(
+                                'attendance_records.status',
+                                AttendanceRecord::STATUS_VALIDATED
+                            );
+                        },
+                ],
                 'rendered_minutes'
+            )
+            ->withSum(
+                'hourAdjustments as adjustment_minutes_sum',
+                'minutes_delta'
+            )
+            ->cursor();
+
+        foreach ($hourAssignments as $assignment) {
+            $assignmentValidatedMinutes =
+                (int) ($assignment->validated_minutes_sum ?? 0);
+
+            $assignmentAdjustmentMinutes =
+                (int) ($assignment->adjustment_minutes_sum ?? 0);
+
+            $validatedMinutes += $assignmentValidatedMinutes;
+            $adjustmentMinutes += $assignmentAdjustmentMinutes;
+
+            $creditedMinutes += max(
+                0,
+                $assignmentValidatedMinutes + $assignmentAdjustmentMinutes
             );
+        }
 
         $validatedHoursLabel =
-            $this->formatMinutes(
-                $validatedMinutes
-            );
+            $this->formatMinutes($validatedMinutes);
+
+        $adjustmentHoursLabel =
+            $this->formatSignedMinutes($adjustmentMinutes);
+
+        $creditedHoursLabel =
+            $this->formatMinutes($creditedMinutes);
 
         /*
         |--------------------------------------------------------------------------
@@ -241,6 +277,10 @@ class DashboardController extends Controller
                 'validatedWorkLogs',
                 'validatedMinutes',
                 'validatedHoursLabel',
+                'adjustmentMinutes',
+                'adjustmentHoursLabel',
+                'creditedMinutes',
+                'creditedHoursLabel',
                 'recentPendingAttendance',
                 'recentPendingWorkLogs'
             )
@@ -253,6 +293,8 @@ class DashboardController extends Controller
     private function formatMinutes(
         int $minutes
     ): string {
+        $minutes = max(0, $minutes);
+
         $hours = intdiv(
             $minutes,
             60
@@ -266,5 +308,18 @@ class DashboardController extends Controller
             $hours,
             $remainingMinutes
         );
+    }
+
+    /**
+     * Keep a visible sign on positive and negative Administrator adjustments.
+     */
+    private function formatSignedMinutes(int $minutes): string
+    {
+        if ($minutes === 0) {
+            return $this->formatMinutes(0);
+        }
+
+        return ($minutes > 0 ? '+' : '-')
+            . $this->formatMinutes(abs($minutes));
     }
 }

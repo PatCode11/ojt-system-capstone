@@ -360,10 +360,98 @@
                 ]
             )
             : null;
+
+    /*
+    |--------------------------------------------------------------------------
+    | Recorded GPS Evidence for Supervisor Map
+    |--------------------------------------------------------------------------
+    |
+    | These coordinates were saved when the student recorded attendance.
+    | We deliberately do not use the supervisor's current GPS position.
+    |
+    */
+
+    $recordedLocationPoints = collect();
+
+    $appendRecordedLocation = function (
+        string $label,
+        $recordedAt,
+        $latitude,
+        $longitude,
+        $accuracy
+    ) use ($recordedLocationPoints, $formatDateTime): void {
+        if (! is_numeric($latitude) || ! is_numeric($longitude)) {
+            return;
+        }
+
+        $latitude = (float) $latitude;
+        $longitude = (float) $longitude;
+
+        if (
+            ! is_finite($latitude)
+            || ! is_finite($longitude)
+            || $latitude < -90
+            || $latitude > 90
+            || $longitude < -180
+            || $longitude > 180
+        ) {
+            return;
+        }
+
+        $recordedLocationPoints->push([
+            'label' => $label,
+            'recorded_at' => $formatDateTime($recordedAt),
+            'latitude' => $latitude,
+            'longitude' => $longitude,
+            'accuracy' => is_numeric($accuracy)
+                ? max(0, (float) $accuracy)
+                : null,
+        ]);
+    };
+
+    if ($hasSessionAttendance) {
+        foreach ([
+            ['session' => $morningSession, 'label' => 'Morning'],
+            ['session' => $afternoonSession, 'label' => 'Afternoon'],
+        ] as $sessionEntry) {
+            $locationSession = $sessionEntry['session'];
+
+            if (! $locationSession) {
+                continue;
+            }
+
+            foreach (['time_in' => 'Time In', 'time_out' => 'Time Out'] as $field => $eventLabel) {
+                $appendRecordedLocation(
+                    $sessionEntry['label'].' '.$eventLabel,
+                    $locationSession->{$field},
+                    $locationSession->{$field.'_latitude'},
+                    $locationSession->{$field.'_longitude'},
+                    $locationSession->{$field.'_accuracy'}
+                );
+            }
+        }
+    } elseif ($isLegacyAttendance) {
+        foreach (['time_in' => 'Time In', 'time_out' => 'Time Out'] as $field => $eventLabel) {
+            $appendRecordedLocation(
+                $eventLabel,
+                $attendance->{$field},
+                $attendance->{$field.'_latitude'},
+                $attendance->{$field.'_longitude'},
+                $attendance->{$field.'_accuracy'}
+            );
+        }
+    }
 @endphp
 
 
 @push('styles')
+
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+>
 
 <style>
     /*
@@ -2177,6 +2265,134 @@
         .evidence-photo-preview {
             height: 300px;
         }
+    }
+    /* Supervisor view of student-recorded location evidence */
+    .recorded-location-section {
+        margin-top: 22px;
+        padding: 24px;
+        border: 1px solid #D9E4F2;
+        border-radius: 18px;
+        background: #FFFFFF;
+        box-shadow: 0 8px 30px rgba(15, 23, 42, .05);
+    }
+
+    .recorded-location-heading {
+        margin: 0 0 8px;
+        font-size: 21px;
+        font-weight: 800;
+        color: #102A4A;
+    }
+
+    .recorded-location-description {
+        margin: 0 0 18px;
+        font-size: 13px;
+        line-height: 1.65;
+        color: #64748B;
+    }
+
+    .recorded-location-map {
+        height: 350px;
+        width: 100%;
+        border: 1px solid #D9E4F2;
+        border-radius: 13px;
+        overflow: hidden;
+        background: #E7EFF8;
+        z-index: 0;
+    }
+
+    .recorded-location-list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 18px;
+    }
+
+    .recorded-location-card {
+        min-width: 0;
+        padding: 17px;
+        border: 1px solid #E2E8F0;
+        border-radius: 13px;
+        background: #F8FAFC;
+    }
+
+    .recorded-location-card-title {
+        margin: 0 0 4px;
+        color: #0F172A;
+        font-size: 15px;
+        font-weight: 800;
+    }
+
+    .recorded-location-card-time {
+        color: #64748B;
+        font-size: 12px;
+        margin-bottom: 14px;
+    }
+
+    .recorded-location-pair {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 0;
+        border-top: 1px solid #E2E8F0;
+        font-size: 12px;
+        line-height: 1.5;
+    }
+
+    .recorded-location-pair span:first-child {
+        flex: 0 0 102px;
+        color: #64748B;
+        font-weight: 700;
+    }
+
+    .recorded-location-pair span:last-child {
+        min-width: 0;
+        text-align: right;
+        color: #0F172A;
+        overflow-wrap: anywhere;
+    }
+
+    .recorded-location-card-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-top: 14px;
+    }
+
+    .recorded-location-focus,
+    .recorded-location-open {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 37px;
+        padding: 9px 12px;
+        border: 1px solid #BFDBFE;
+        border-radius: 9px;
+        font-size: 12px;
+        font-weight: 800;
+        background: #EFF6FF;
+        color: #1D4ED8;
+        text-decoration: none;
+        cursor: pointer;
+    }
+
+    .recorded-location-focus:hover,
+    .recorded-location-open:hover {
+        background: #DBEAFE;
+    }
+
+    .recorded-location-status {
+        margin: 12px 0 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: #64748B;
+    }
+
+    @media (max-width: 720px) {
+        .recorded-location-section { padding: 16px; }
+        .recorded-location-map { height: 280px; }
+        .recorded-location-list { grid-template-columns: 1fr; }
+        .recorded-location-pair span:first-child { flex-basis: 95px; }
     }
 </style>
 
@@ -4149,6 +4365,133 @@
 
 
     {{-- ===============================================================
+         STUDENT'S RECORDED GPS LOCATION MAP
+         =============================================================== --}}
+
+    @if ($recordedLocationPoints->isNotEmpty())
+
+        <section
+            class="recorded-location-section"
+            id="recorded-location-evidence"
+            data-location-reverse-url="{{ url('/supervisor/validations/location/reverse') }}"
+        >
+
+            <h2 class="recorded-location-heading">
+                Student's Recorded Locations
+            </h2>
+
+            <p class="recorded-location-description">
+                Showing the GPS locations saved when
+                <strong>{{ $studentName }}</strong>
+                recorded attendance. These are the student's historical
+                Time In and Time Out locations, not your current location.
+                Map addresses are approximate and depend on available map data.
+            </p>
+
+            <div
+                class="recorded-location-map"
+                id="recorded-location-map"
+                aria-label="Map of the student's recorded Time In and Time Out locations"
+            ></div>
+
+            <p class="recorded-location-status" id="recorded-location-status" aria-live="polite">
+                Loading recorded locations...
+            </p>
+
+            <div class="recorded-location-list">
+
+                @foreach ($recordedLocationPoints as $recordedPoint)
+
+                    <article class="recorded-location-card" data-location-index="{{ $loop->index }}">
+
+                        <h3 class="recorded-location-card-title">
+                            {{ $recordedPoint['label'] }}
+                        </h3>
+
+                        <div class="recorded-location-card-time">
+                            {{ $recordedPoint['recorded_at'] }}
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>Latitude</span>
+                            <span>{{ number_format($recordedPoint['latitude'], 6, '.', '') }}</span>
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>Longitude</span>
+                            <span>{{ number_format($recordedPoint['longitude'], 6, '.', '') }}</span>
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>GPS Accuracy</span>
+                            <span>
+                                {{ $recordedPoint['accuracy'] !== null
+                                    ? number_format($recordedPoint['accuracy'], 1).' meters'
+                                    : 'Not available' }}
+                            </span>
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>City / Municipality</span>
+                            <span data-location-city>Looking up...</span>
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>Barangay / Area</span>
+                            <span data-location-barangay>Looking up...</span>
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>Province</span>
+                            <span data-location-province>Looking up...</span>
+                        </div>
+
+                        <div class="recorded-location-pair">
+                            <span>Approx. Address</span>
+                            <span data-location-address>Looking up...</span>
+                        </div>
+
+                        <div class="recorded-location-card-actions">
+                            <button
+                                type="button"
+                                class="recorded-location-focus"
+                                data-location-focus
+                            >
+                                Show on Map
+                            </button>
+
+                            <a
+                                class="recorded-location-open"
+                                href="https://www.google.com/maps?q={{ $recordedPoint['latitude'] }},{{ $recordedPoint['longitude'] }}"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                Open in Google Maps
+                            </a>
+                        </div>
+
+                    </article>
+
+                @endforeach
+
+            </div>
+
+        </section>
+
+    @else
+
+        <section class="recorded-location-section">
+            <h2 class="recorded-location-heading">Student's Recorded Locations</h2>
+            <p class="recorded-location-description">
+                No GPS coordinates were saved for this attendance record,
+                so a reliable location map cannot be displayed.
+            </p>
+        </section>
+
+    @endif
+
+
+    {{-- ===============================================================
          PENDING DECISION
          =============================================================== --}}
 
@@ -4483,3 +4826,177 @@
 </div>
 
 @endsection
+
+@push('scripts')
+
+<script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+></script>
+
+<script>
+document.addEventListener('DOMContentLoaded', async function () {
+    const section = document.getElementById('recorded-location-evidence');
+
+    if (! section) {
+        return;
+    }
+
+    const points = @json($recordedLocationPoints->values()->all());
+    const mapElement = document.getElementById('recorded-location-map');
+    const status = document.getElementById('recorded-location-status');
+    const cards = section.querySelectorAll('[data-location-index]');
+    const mapMarkers = [];
+    let map = null;
+
+    function setStatus(message) {
+        if (status) {
+            status.textContent = message;
+        }
+    }
+
+    function setField(card, field, value) {
+        const element = card?.querySelector('[data-location-' + field + ']');
+
+        if (element) {
+            element.textContent = value || 'Not available';
+        }
+    }
+
+    if (window.L && mapElement && points.length) {
+        map = L.map(mapElement, { scrollWheelZoom: false });
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+            maxZoom: 19,
+        }).addTo(map);
+
+        const bounds = [];
+        const markerColors = ['#2563EB', '#0F766E', '#D97706', '#7C3AED'];
+
+        points.forEach(function (point, index) {
+            const coordinates = [Number(point.latitude), Number(point.longitude)];
+            const color = markerColors[index % markerColors.length];
+
+            const marker = L.circleMarker(coordinates, {
+                radius: 9,
+                color: '#FFFFFF',
+                weight: 2,
+                fillColor: color,
+                fillOpacity: 1,
+            }).addTo(map);
+
+            const popup = document.createElement('div');
+            const popupTitle = document.createElement('strong');
+            popupTitle.textContent = point.label;
+            popup.appendChild(popupTitle);
+            popup.appendChild(document.createElement('br'));
+            popup.appendChild(document.createTextNode(point.recorded_at));
+            marker.bindPopup(popup);
+            mapMarkers[index] = marker;
+
+            if (Number.isFinite(Number(point.accuracy)) && Number(point.accuracy) > 0) {
+                L.circle(coordinates, {
+                    radius: Number(point.accuracy),
+                    color,
+                    weight: 1,
+                    fillColor: color,
+                    fillOpacity: .09,
+                    interactive: false,
+                }).addTo(map);
+            }
+
+            bounds.push(coordinates);
+        });
+
+        if (bounds.length > 1) {
+            map.fitBounds(bounds, { padding: [35, 35], maxZoom: 17 });
+        } else {
+            map.setView(bounds[0], 17);
+        }
+
+        setTimeout(() => map.invalidateSize(), 100);
+        setStatus('Select a location card to focus the map on that attendance event.');
+    } else {
+        if (mapElement) {
+            mapElement.textContent = 'The map could not load. Please check your internet connection.';
+        }
+
+        setStatus('Recorded GPS coordinates are still available in the cards below.');
+    }
+
+    cards.forEach(function (card) {
+        const index = Number(card.dataset.locationIndex);
+
+        card.querySelector('[data-location-focus]')?.addEventListener('click', function () {
+            if (! map || ! mapMarkers[index] || ! points[index]) {
+                return;
+            }
+
+            const point = points[index];
+            map.setView([Number(point.latitude), Number(point.longitude)], 18);
+            mapMarkers[index].openPopup();
+        });
+    });
+
+    /*
+     * Reverse geocoding is handled by the Laravel backend, which caches
+     * results and enforces OpenStreetMap's usage limits. We request each
+     * recorded point sequentially to avoid bursts from this page.
+     */
+
+    for (let index = 0; index < points.length; index++) {
+        const point = points[index];
+        const card = cards[index];
+
+        if (! card) {
+            continue;
+        }
+
+        try {
+            const response = await fetch(section.dataset.locationReverseUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': @json(csrf_token()),
+                },
+                body: JSON.stringify({
+                    latitude: point.latitude,
+                    longitude: point.longitude,
+                }),
+            });
+
+            if (! response.ok) {
+                throw new Error('Address lookup unavailable');
+            }
+
+            const payload = await response.json();
+
+            if (! payload.success || ! payload.location) {
+                throw new Error('Address missing');
+            }
+
+            setField(card, 'city', payload.location.city);
+            setField(card, 'barangay', payload.location.barangay);
+            setField(card, 'province', payload.location.province);
+            setField(card, 'address', payload.location.address);
+        } catch (error) {
+            setField(card, 'city', 'Unavailable');
+            setField(card, 'barangay', 'Unavailable');
+            setField(card, 'province', 'Unavailable');
+            setField(card, 'address', 'Could not determine the address');
+        }
+
+        if (index < points.length - 1) {
+            await new Promise(resolve => setTimeout(resolve, 2200));
+        }
+    }
+
+    setStatus('Location details loaded. Addresses are estimates; use the recorded GPS coordinates and accuracy when reviewing evidence.');
+});
+</script>
+
+@endpush

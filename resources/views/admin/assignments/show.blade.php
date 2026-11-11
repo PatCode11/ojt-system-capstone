@@ -2090,6 +2090,15 @@
                     </a>
 
                 @endif
+                @if (Route::has('admin.assignments.hours.show'))
+                    <a
+                        href="{{ route('admin.assignments.hours.show', $assignment) }}"
+                        class="assignment-show-hero-button assignment-show-hero-primary"
+                    >
+                        Manage OJT Hours
+                    </a>
+                @endif
+
 
 
                 <a
@@ -3488,6 +3497,15 @@
                             </a>
 
                         @endif
+                        @if (Route::has('admin.assignments.hours.show'))
+                            <a
+                                href="{{ route('admin.assignments.hours.show', $assignment) }}"
+                                class="assignment-quick-action assignment-quick-action-primary"
+                            >
+                                Manage OJT Hours
+                            </a>
+                        @endif
+
 
 
                         @if (
